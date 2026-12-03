@@ -21,6 +21,10 @@ const RANK_META = {
 };
 
 let players = loadPlayers();
+let useLiveApi = false;
+let liveClaimedIds = new Set();
+let sessionAdminPin = "";
+let selfVerifiedPasscode = "";
 let isUnlocked = false;
 let pendingProtectedAction = null;
 let activeRankFilter = "ALL";
@@ -33,6 +37,38 @@ let currentModalPlayerId = null;
 // Screenshot Importer state
 let uploadedFiles = [];
 let extractedRows = [];
+
+async function apiFetch(path, opts = {}) {
+  const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
+  if (sessionAdminPin) headers["X-Admin-Pin"] = sessionAdminPin;
+  const resp = await fetch(`/api/${path}`, { ...opts, headers });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(data.error || `Request failed (${resp.status})`);
+  return data;
+}
+
+async function syncFromLiveApi() {
+  try {
+    const resp = await fetch("/api/players", { cache: "no-store" });
+    if (!resp.ok) return false;
+    const ct = resp.headers.get("content-type") || "";
+    if (!ct.includes("application/json")) return false;
+    const data = await resp.json();
+    if (Array.isArray(data.players)) {
+      useLiveApi = true;
+      players = data.players;
+      liveClaimedIds = new Set((data.claimedIds || []).map(Number));
+      renderAll();
+      return true;
+    }
+  } catch (e) {}
+  return false;
+}
+
+function isPlayerClaimed(playerId) {
+  if (useLiveApi) return liveClaimedIds.has(Number(playerId));
+  return !!loadPasscodes()[String(playerId)];
+}
 
 function getPin() {
   return localStorage.getItem(PIN_STORAGE_KEY) || DEFAULT_PIN;
@@ -126,6 +162,7 @@ function closePinModal() {
 document.getElementById("btnPinToggle").addEventListener("click", () => {
   if (isUnlocked) {
     isUnlocked = false;
+    sessionAdminPin = "";
     updateLockUI();
   } else {
     requirePin(() => updateLockUI());
@@ -138,17 +175,37 @@ document.addEventListener("click", e => {
   }
 });
 
-document.getElementById("pinForm").addEventListener("submit", e => {
+document.getElementById("pinForm").addEventListener("submit", async e => {
   e.preventDefault();
   const entered = document.getElementById("pinInput").value.trim();
+  const errEl = document.getElementById("pinError");
+  errEl.textContent = "";
+
+  if (useLiveApi) {
+    try {
+      await apiFetch("pin/verify", { method: "POST", body: JSON.stringify({ pin: entered }) });
+      sessionAdminPin = entered;
+      isUnlocked = true;
+      updateLockUI();
+      const cb = pendingProtectedAction;
+      closePinModal();
+      if (cb) cb();
+    } catch (err) {
+      errEl.textContent = "Incorrect PIN. Please try again.";
+      document.getElementById("pinInput").select();
+    }
+    return;
+  }
+
   if (entered === getPin()) {
+    sessionAdminPin = entered;
     isUnlocked = true;
     updateLockUI();
     const cb = pendingProtectedAction;
     closePinModal();
     if (cb) cb();
   } else {
-    document.getElementById("pinError").textContent = "Incorrect PIN. Please try again.";
+    errEl.textContent = "Incorrect PIN. Please try again.";
     document.getElementById("pinInput").select();
   }
 });
@@ -160,11 +217,21 @@ document.getElementById("pinModal").addEventListener("click", e => {
 });
 
 document.getElementById("btnChangePin").addEventListener("click", () => {
-  requirePin(() => {
+  requirePin(async () => {
     const nextPin = prompt("Enter a new PIN code (at least 4 digits/characters):");
     if (!nextPin) return;
     if (nextPin.trim().length < 4) {
       alert("PIN must be at least 4 characters.");
+      return;
+    }
+    if (useLiveApi) {
+      try {
+        await apiFetch("pin/change", { method: "POST", body: JSON.stringify({ currentPin: sessionAdminPin, newPin: nextPin.trim() }) });
+        sessionAdminPin = nextPin.trim();
+        document.getElementById("editorSaveMsg").textContent = "✓ Live PIN updated!";
+      } catch (err) {
+        alert("Failed to update PIN: " + err.message);
+      }
       return;
     }
     localStorage.setItem(PIN_STORAGE_KEY, nextPin.trim());
@@ -929,9 +996,10 @@ document.getElementById("impPreviewTbody").addEventListener("input", e => {
 });
 
 document.getElementById("btnApplyImport").addEventListener("click", () => {
-  requirePin(() => {
+  requirePin(async () => {
     let updatedCount = 0;
     let addedCount = 0;
+    const touched = [];
     for (const r of extractedRows) {
       if (!r.apply || !r.name.trim()) continue;
       const existing = r.matchedId ? players.find(p => p.id === r.matchedId) : findMatchingPlayer(r.name);
@@ -946,11 +1014,12 @@ document.getElementById("btnApplyImport").addEventListener("click", () => {
           existing.heroes = existing.heroes || {};
           existing.heroes[r.hero] = "Yes";
         }
+        touched.push(existing);
         updatedCount++;
       } else {
         const heroesObj = {};
         if (r.hero) heroesObj[r.hero] = "Yes";
-        players.push({
+        const newRec = {
           id: Math.max(0, ...players.map(p => p.id)) + 1,
           name: r.name.trim(),
           sheetName: "",
@@ -965,13 +1034,25 @@ document.getElementById("btnApplyImport").addEventListener("click", () => {
           svsStatus: "",
           svsSlots: {},
           notes: "Imported from screenshot"
-        });
+        };
+        players.push(newRec);
+        touched.push(newRec);
         addedCount++;
       }
     }
-    savePlayers();
-    renderAll();
-    document.getElementById("impStatus").textContent = `✅ Applied! Updated ${updatedCount} player(s) and added ${addedCount} new player(s) across all tabs.`;
+    if (useLiveApi) {
+      try {
+        await apiFetch("admin/bulk", { method: "POST", body: JSON.stringify({ players: touched }) });
+        await syncFromLiveApi();
+      } catch (err) {
+        document.getElementById("impStatus").textContent = `Error saving live: ${err.message}`;
+        return;
+      }
+    } else {
+      savePlayers();
+      renderAll();
+    }
+    document.getElementById("impStatus").textContent = `✅ Applied live! Updated ${updatedCount} player(s) and added ${addedCount} new player(s) across all tabs.`;
     extractedRows = [];
     document.getElementById("impPreviewPanel").classList.add("hidden");
   });
@@ -1004,8 +1085,7 @@ function loadPlayerIntoEditor(playerId) {
   document.getElementById("editorSaveMsg").textContent = "";
   document.getElementById("editorSelectExisting").value = p ? String(p.id) : "";
   document.getElementById("btnDeletePlayer").classList.toggle("hidden", !p);
-  const passMap = loadPasscodes();
-  document.getElementById("btnResetPlayerPasscode").classList.toggle("hidden", !(p && passMap[String(p.id)]));
+  document.getElementById("btnResetPlayerPasscode").classList.toggle("hidden", !(p && isPlayerClaimed(p.id)));
   document.getElementById("editorHeading").textContent = p ? `Editing: ${p.name}` : "Add New Alliance Member";
   document.getElementById("edId").value = p ? p.id : "";
   document.getElementById("edName").value = p ? p.name : "";
@@ -1030,14 +1110,24 @@ function loadPlayerIntoEditor(playerId) {
   });
 }
 
-function deletePlayerById(playerId) {
+async function deletePlayerById(playerId) {
   const p = players.find(x => x.id === Number(playerId));
   if (!p) return;
   if (!confirm(`Delete "${p.name}" from the alliance roster?`)) return;
-  players = players.filter(x => x.id !== p.id);
-  savePlayers();
+  if (useLiveApi) {
+    try {
+      await apiFetch(`admin/player/${p.id}`, { method: "DELETE" });
+      await syncFromLiveApi();
+    } catch (err) {
+      alert("Delete failed: " + err.message);
+      return;
+    }
+  } else {
+    players = players.filter(x => x.id !== p.id);
+    savePlayers();
+    renderAll();
+  }
   closeModal();
-  renderAll();
   loadPlayerIntoEditor(null);
   document.getElementById("editorSaveMsg").textContent = `🗑️ Deleted ${p.name}`;
 }
@@ -1055,13 +1145,23 @@ document.getElementById("btnDeletePlayer").addEventListener("click", () => {
 document.getElementById("btnResetPlayerPasscode").addEventListener("click", () => {
   const idVal = document.getElementById("edId").value;
   if (!idVal) return;
-  requirePin(() => {
+  requirePin(async () => {
     const p = players.find(x => x.id === Number(idVal));
     if (!p) return;
     if (!confirm(`Reset personal passcode for "${p.name}" so they can set a new one?`)) return;
-    const passMap = loadPasscodes();
-    delete passMap[String(p.id)];
-    savePasscodes(passMap);
+    if (useLiveApi) {
+      try {
+        await apiFetch(`admin/reset-passcode/${p.id}`, { method: "POST" });
+        liveClaimedIds.delete(Number(p.id));
+      } catch (err) {
+        alert("Reset failed: " + err.message);
+        return;
+      }
+    } else {
+      const passMap = loadPasscodes();
+      delete passMap[String(p.id)];
+      savePasscodes(passMap);
+    }
     document.getElementById("btnResetPlayerPasscode").classList.add("hidden");
     document.getElementById("editorSaveMsg").textContent = `🔓 Passcode reset for ${p.name}`;
   });
@@ -1069,7 +1169,7 @@ document.getElementById("btnResetPlayerPasscode").addEventListener("click", () =
 
 document.getElementById("playerForm").addEventListener("submit", e => {
   e.preventDefault();
-  requirePin(() => {
+  requirePin(async () => {
     const idVal = document.getElementById("edId").value;
     const rank = document.getElementById("edRank").value;
     const heroesObj = {};
@@ -1102,13 +1202,25 @@ document.getElementById("playerForm").addEventListener("submit", e => {
     };
 
     const idx = players.findIndex(p => p.id === record.id);
-    if (idx >= 0) players[idx] = { ...players[idx], ...record };
-    else players.push(record);
+    const merged = idx >= 0 ? { ...players[idx], ...record } : record;
 
-    savePlayers();
-    renderAll();
-    loadPlayerIntoEditor(record.id);
-    document.getElementById("editorSaveMsg").textContent = "✓ Saved locally!";
+    if (useLiveApi) {
+      try {
+        await apiFetch("admin/player", { method: "POST", body: JSON.stringify(merged) });
+        await syncFromLiveApi();
+      } catch (err) {
+        alert("Save failed: " + err.message);
+        return;
+      }
+    } else {
+      if (idx >= 0) players[idx] = merged;
+      else players.push(merged);
+      savePlayers();
+      renderAll();
+    }
+
+    loadPlayerIntoEditor(merged.id);
+    document.getElementById("editorSaveMsg").textContent = useLiveApi ? "✓ Saved live for everyone!" : "✓ Saved locally!";
   });
 });
 
@@ -1309,8 +1421,8 @@ document.getElementById("selfLookupForm").addEventListener("submit", e => {
   }
 
   selfTargetPlayer = found;
-  const passMap = loadPasscodes();
-  const hasPass = !!passMap[String(found.id)];
+  selfVerifiedPasscode = "";
+  const hasPass = isPlayerClaimed(found.id);
 
   document.getElementById("selfPassBanner").innerHTML = `
     <div>
@@ -1347,6 +1459,34 @@ document.getElementById("selfPassForm").addEventListener("submit", async e => {
   const err = document.getElementById("selfPassError");
   err.textContent = "";
 
+  const hasPass = isPlayerClaimed(selfTargetPlayer.id);
+
+  if (useLiveApi) {
+    try {
+      if (hasPass) {
+        await apiFetch("self/verify", {
+          method: "POST",
+          body: JSON.stringify({ playerIdNum: selfTargetPlayer.id, passcode: p1 })
+        });
+      } else {
+        if (p1.length < 4) { err.textContent = "Passcode must be at least 4 digits/characters."; return; }
+        if (p1 !== p2) { err.textContent = "Passcodes do not match."; return; }
+        await apiFetch("self/claim", {
+          method: "POST",
+          body: JSON.stringify({ playerIdNum: selfTargetPlayer.id, bindGameId: selfPendingBindId, passcode: p1 })
+        });
+        await syncFromLiveApi();
+        selfTargetPlayer = players.find(x => x.id === selfTargetPlayer.id) || selfTargetPlayer;
+      }
+      selfVerifiedPasscode = p1;
+      openSelfEditStep(selfTargetPlayer);
+    } catch (ex) {
+      err.textContent = ex.message || "Incorrect passcode. Ask an R4/R5 to reset it if forgotten.";
+      document.getElementById("selfPass1").select();
+    }
+    return;
+  }
+
   const passMap = loadPasscodes();
   const existingHash = passMap[String(selfTargetPlayer.id)];
 
@@ -1375,6 +1515,7 @@ document.getElementById("selfPassForm").addEventListener("submit", async e => {
     }
   }
 
+  selfVerifiedPasscode = p1;
   openSelfEditStep(selfTargetPlayer);
 });
 
@@ -1410,33 +1551,51 @@ function openSelfEditStep(p) {
   showSelfStep("Edit");
 }
 
-document.getElementById("selfEditForm").addEventListener("submit", e => {
+document.getElementById("selfEditForm").addEventListener("submit", async e => {
   e.preventDefault();
   if (!selfTargetPlayer) return;
   const p = players.find(x => x.id === selfTargetPlayer.id);
   if (!p) return;
 
-  p.power = parseFloat(document.getElementById("sePower").value) || p.power;
-  p.fc = document.getElementById("seFc").value;
-  p.svsStatus = document.getElementById("seSvsStatus").value;
-  p.tInf = document.getElementById("seTInf").value;
-  p.tLan = document.getElementById("seTLan").value;
-  p.tMm = document.getElementById("seTMm").value;
-  p.infCamp = document.getElementById("seInfCamp").value.trim();
-  p.lanCamp = document.getElementById("seLanCamp").value.trim();
-  p.mmCamp = document.getElementById("seMmCamp").value.trim();
-  p.notes = document.getElementById("seNotes").value.trim();
-
-  p.heroes = p.heroes || {};
+  const heroesObj = { ...(p.heroes || {}) };
   document.querySelectorAll('input[name="seHero"]').forEach(cb => {
-    p.heroes[cb.value] = cb.checked ? "Yes" : "No";
+    heroesObj[cb.value] = cb.checked ? "Yes" : "No";
   });
-
-  p.svsSlots = p.svsSlots || {};
+  const slotsObj = { ...(p.svsSlots || {}) };
   document.querySelectorAll('input[name="seSlot"]').forEach(cb => {
-    p.svsSlots[cb.value] = cb.checked ? "Yes" : "No";
+    slotsObj[cb.value] = cb.checked ? "Yes" : "No";
   });
 
+  const updates = {
+    power: parseFloat(document.getElementById("sePower").value) || p.power,
+    fc: document.getElementById("seFc").value,
+    svsStatus: document.getElementById("seSvsStatus").value,
+    tInf: document.getElementById("seTInf").value,
+    tLan: document.getElementById("seTLan").value,
+    tMm: document.getElementById("seTMm").value,
+    infCamp: document.getElementById("seInfCamp").value.trim(),
+    lanCamp: document.getElementById("seLanCamp").value.trim(),
+    mmCamp: document.getElementById("seMmCamp").value.trim(),
+    notes: document.getElementById("seNotes").value.trim(),
+    heroes: heroesObj,
+    svsSlots: slotsObj
+  };
+
+  if (useLiveApi) {
+    try {
+      await apiFetch("self/update", {
+        method: "POST",
+        body: JSON.stringify({ playerIdNum: p.id, passcode: selfVerifiedPasscode, updates })
+      });
+      await syncFromLiveApi();
+      document.getElementById("seSaveMsg").textContent = "✓ Updated live for the whole alliance!";
+    } catch (ex) {
+      alert("Update failed: " + ex.message);
+    }
+    return;
+  }
+
+  Object.assign(p, updates);
   savePlayers();
   renderAll();
   document.getElementById("seSaveMsg").textContent = "✓ Your profile has been updated!";
@@ -1450,9 +1609,23 @@ document.getElementById("seChangePass").addEventListener("click", async () => {
     alert("Passcode must be at least 4 characters.");
     return;
   }
+  if (useLiveApi) {
+    try {
+      await apiFetch("self/change-passcode", {
+        method: "POST",
+        body: JSON.stringify({ playerIdNum: selfTargetPlayer.id, currentPasscode: selfVerifiedPasscode, newPasscode: next.trim() })
+      });
+      selfVerifiedPasscode = next.trim();
+      document.getElementById("seSaveMsg").textContent = "🔑 Passcode updated live!";
+    } catch (ex) {
+      alert("Failed: " + ex.message);
+    }
+    return;
+  }
   const passMap = loadPasscodes();
   passMap[String(selfTargetPlayer.id)] = await hashPasscode(selfTargetPlayer.id, next.trim());
   savePasscodes(passMap);
+  selfVerifiedPasscode = next.trim();
   document.getElementById("seSaveMsg").textContent = "🔑 Passcode updated!";
 });
 
@@ -1476,3 +1649,4 @@ function renderAll() {
 initDropdowns();
 updateLockUI();
 renderAll();
+syncFromLiveApi();

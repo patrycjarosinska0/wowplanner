@@ -1,0 +1,22 @@
+{
+  "name": "[WoW] WorldOfWapyBara — Alliance Planner",
+  "short_name": "WoW Planner",
+  "description": "Whiteout Survival Alliance Roster, Ranks, MAX Heroes, Troops & SVS Schedule",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#080f1d",
+  "theme_color": "#080f1d",
+  "icons": [
+    {
+      "src": "assets/favicon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "assets/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

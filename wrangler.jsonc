@@ -1,0 +1,12 @@
+{
+  "name": "wowplanner",
+  "compatibility_date": "2026-12-03",
+  "pages_build_output_dir": ".",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "wowplanner-db",
+      "database_id": "1888eee3-40f5-4f7f-a926-16d70cc3600c"
+    }
+  ]
+}
