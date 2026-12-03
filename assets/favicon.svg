@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="50%" stop-color="#1d6ee8"/>
+      <stop offset="100%" stop-color="#123a8a"/>
+    </linearGradient>
+    <linearGradient id="goldGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fde047"/>
+      <stop offset="50%" stop-color="#eab308"/>
+      <stop offset="100%" stop-color="#a16207"/>
+    </linearGradient>
+    <filter id="shadow" x="-15%" y="-10%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="4" stdDeviation="4" flood-color="#040b18" flood-opacity="0.55"/>
+    </filter>
+  </defs>
+
+  <!-- Outer Gold Banner Pennant -->
+  <path d="M22 10 L106 10 L106 116 L64 89 L22 116 Z" fill="url(#goldGrad)" filter="url(#shadow)"/>
+  <!-- Inner Cobalt Banner -->
+  <path d="M28 15 L100 15 L100 106 L64 83 L28 106 Z" fill="url(#bgGrad)"/>
+  <!-- Subtle Ice Highlight -->
+  <path d="M28 15 L100 15 L100 42 Q64 54 28 42 Z" fill="#ffffff" opacity="0.14"/>
+
+  <!-- White Clawed Paw Print -->
+  <g fill="#ffffff">
+    <!-- Left outer toe -->
+    <path d="M40 44 C36 47 36 55 41 58 C45 60 49 56 48 50 C47 46 43 41 40 44 Z"/>
+    <path d="M38 41 L42 36 L43 44 Z"/>
+    <!-- Left inner toe -->
+    <path d="M54 34 C49 36 49 45 54 49 C58 51 62 47 61 40 C60 36 57 32 54 34 Z"/>
+    <path d="M53 31 L56 24 L58 34 Z"/>
+    <!-- Right inner toe -->
+    <path d="M74 34 C71 32 68 36 67 40 C66 47 70 51 74 49 C79 45 79 36 74 34 Z"/>
+    <path d="M75 31 L72 24 L70 34 Z"/>
+    <!-- Right outer toe -->
+    <path d="M88 44 C85 41 81 46 80 50 C79 56 83 60 87 58 C92 55 92 47 88 44 Z"/>
+    <path d="M90 41 L86 36 L85 44 Z"/>
+    <!-- Main Paw Pad -->
+    <path d="M64 53 C53 53 45 62 46 72 C47 78 52 80 57 77 C60 75 62 74 64 74 C66 74 68 75 71 77 C76 80 81 78 82 72 C83 62 75 53 64 53 Z"/>
+  </g>
+</svg>

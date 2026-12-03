@@ -1,0 +1,1478 @@
+const STORAGE_KEY = "wow_alliance_tracker_v3";
+const PIN_STORAGE_KEY = "wow_alliance_pin_v1";
+const PASSCODES_STORAGE_KEY = "wow_alliance_passcodes_v1";
+const GEMINI_KEY_STORAGE = "wow_alliance_gemini_key";
+const DEFAULT_PIN = "2026";
+
+const POLL_HEROES = ["Renee", "Mia", "Hendrick", "Gatot", "Norah", "Reina", "Patrick"];
+const ALL_HEROES = [
+  "Renee", "Mia", "Hendrick", "Gatot", "Norah", "Reina", "Patrick",
+  "Jessie/Jasser/Seo", "Blanchette", "Gordon", "Zinman", "Edith", "Ahmose", "Bradley", "Philly"
+];
+const SVS_SLOTS = ["12-13", "13-14", "14-15", "15-16", "16-17"];
+const RANK_ORDER = { R5: 1, R4: 2, R3: 3, R2: 4, R1: 5, Sheet: 6 };
+const RANK_META = {
+  R5: { label: "R5 · Leader", desc: "Alliance Leader" },
+  R4: { label: "R4 · Da Bosses", desc: "Officers" },
+  R3: { label: "R3 · Da Grunts", desc: "Core Members" },
+  R2: { label: "R2 · Da Fodder", desc: "Members" },
+  R1: { label: "R1 · Da Forgot", desc: "R1 / Alts" },
+  Sheet: { label: "Sheet Only", desc: "In Google Sheet, not in roster screenshots" }
+};
+
+let players = loadPlayers();
+let isUnlocked = false;
+let pendingProtectedAction = null;
+let activeRankFilter = "ALL";
+let activeHeroView = "by-hero";
+let activeHeroChip = "Renee";
+let activeTroopFilter = "ALL";
+let activeSvsSlot = "ALL";
+let currentModalPlayerId = null;
+
+// Screenshot Importer state
+let uploadedFiles = [];
+let extractedRows = [];
+
+function getPin() {
+  return localStorage.getItem(PIN_STORAGE_KEY) || DEFAULT_PIN;
+}
+
+function loadPlayers() {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch (e) {}
+  return JSON.parse(JSON.stringify(window.INITIAL_PLAYERS || []));
+}
+
+function savePlayers() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(players));
+}
+
+function fmtPower(m) {
+  if (!m || m <= 0) return "—";
+  if (m >= 1000) return (m / 1000).toFixed(2).replace(/\.?0+$/, "") + "B";
+  return Number(m).toFixed(1).replace(/\.0$/, "") + "M";
+}
+
+function fcNum(fc) {
+  const m = String(fc || "").match(/FC(\d+)/i);
+  return m ? parseInt(m[1], 10) : 0;
+}
+
+function countMaxHeroes(p, list = ALL_HEROES) {
+  const h = p.heroes || {};
+  return list.filter(k => h[k] === "Yes").length;
+}
+
+function esc(str) {
+  return String(str ?? "").replace(/[&<>"']/g, s => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[s]));
+}
+
+function activeMembers() {
+  return players.filter(p => p.rank !== "Sheet");
+}
+
+function troopBadges(p) {
+  const items = [["Inf", p.tInf], ["Lan", p.tLan], ["MM", p.tMm]];
+  const any = items.some(([, v]) => v && v !== "None");
+  if (!any && !p.tInf && !p.tLan && !p.tMm) return `<span class="muted">—</span>`;
+  return items.map(([lbl, v]) => {
+    const cls = v === "T12" ? "tag tag-t12" : v === "T11" ? "tag tag-t11" : "tag";
+    return `<span class="${cls}">${lbl}: ${esc(v || "—")}</span>`;
+  }).join(" ");
+}
+
+/* ---------- PIN LOCK WALL ---------- */
+function updateLockUI() {
+  const btn = document.getElementById("btnPinToggle");
+  if (isUnlocked) {
+    btn.textContent = "🔓 Unlocked (Lock)";
+    btn.classList.add("unlocked");
+  } else {
+    btn.textContent = "🔒 Locked (PIN)";
+    btn.classList.remove("unlocked");
+  }
+  document.getElementById("editorLockBanner").classList.toggle("hidden", isUnlocked);
+  document.getElementById("editorWorkspace").classList.toggle("hidden", !isUnlocked);
+  document.getElementById("importLockBanner").classList.toggle("hidden", isUnlocked);
+  document.getElementById("importWorkspace").classList.toggle("hidden", !isUnlocked);
+}
+
+function requirePin(onSuccess) {
+  if (isUnlocked) {
+    onSuccess();
+    return;
+  }
+  pendingProtectedAction = onSuccess;
+  document.getElementById("pinInput").value = "";
+  document.getElementById("pinError").textContent = "";
+  document.getElementById("pinModalHint").textContent = "Editing, deleting, and importing screenshots require the R4/R5 PIN code.";
+  document.getElementById("pinModal").classList.remove("hidden");
+  setTimeout(() => document.getElementById("pinInput").focus(), 40);
+}
+
+function closePinModal() {
+  document.getElementById("pinModal").classList.add("hidden");
+  pendingProtectedAction = null;
+}
+
+document.getElementById("btnPinToggle").addEventListener("click", () => {
+  if (isUnlocked) {
+    isUnlocked = false;
+    updateLockUI();
+  } else {
+    requirePin(() => updateLockUI());
+  }
+});
+
+document.addEventListener("click", e => {
+  if (e.target.closest("[data-trigger-pin]")) {
+    requirePin(() => updateLockUI());
+  }
+});
+
+document.getElementById("pinForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const entered = document.getElementById("pinInput").value.trim();
+  if (entered === getPin()) {
+    isUnlocked = true;
+    updateLockUI();
+    const cb = pendingProtectedAction;
+    closePinModal();
+    if (cb) cb();
+  } else {
+    document.getElementById("pinError").textContent = "Incorrect PIN. Please try again.";
+    document.getElementById("pinInput").select();
+  }
+});
+
+document.getElementById("pinModalClose").addEventListener("click", closePinModal);
+document.getElementById("pinCancelBtn").addEventListener("click", closePinModal);
+document.getElementById("pinModal").addEventListener("click", e => {
+  if (e.target.id === "pinModal") closePinModal();
+});
+
+document.getElementById("btnChangePin").addEventListener("click", () => {
+  requirePin(() => {
+    const nextPin = prompt("Enter a new PIN code (at least 4 digits/characters):");
+    if (!nextPin) return;
+    if (nextPin.trim().length < 4) {
+      alert("PIN must be at least 4 characters.");
+      return;
+    }
+    localStorage.setItem(PIN_STORAGE_KEY, nextPin.trim());
+    document.getElementById("editorSaveMsg").textContent = "✓ PIN updated!";
+  });
+});
+
+/* ---------- TAB NAVIGATION ---------- */
+function switchTab(tabName) {
+  document.querySelectorAll(".tab").forEach(b => b.classList.toggle("active", b.dataset.tab === tabName));
+  document.querySelectorAll(".tab-panel").forEach(p => p.classList.toggle("active", p.id === `tab-${tabName}`));
+  window.scrollTo({ top: 0, behavior: "instant" });
+  updateLockUI();
+  renderAll();
+}
+
+document.getElementById("mainTabs").addEventListener("click", e => {
+  const btn = e.target.closest(".tab");
+  if (btn) switchTab(btn.dataset.tab);
+});
+
+document.getElementById("btnQuickAdd").addEventListener("click", () => {
+  requirePin(() => {
+    loadPlayerIntoEditor(null);
+    switchTab("editor");
+  });
+});
+
+/* ---------- TAB 1: OVERVIEW ---------- */
+function renderOverview() {
+  const active = activeMembers();
+  const totalPower = active.reduce((s, p) => s + (Number(p.power) || 0), 0);
+  const fc10 = active.filter(p => p.fc === "FC10").length;
+  const t12 = players.filter(p => p.tInf === "T12" || p.tLan === "T12" || p.tMm === "T12").length;
+  const svsAvail = players.filter(p => p.svsStatus === "Available" || SVS_SLOTS.some(s => (p.svsSlots || {})[s] === "Yes")).length;
+  const avgPower = active.length ? totalPower / active.length : 0;
+
+  document.getElementById("overviewKpis").innerHTML = `
+    <div class="kpi"><div class="kpi-label">Active Members</div><div class="kpi-val">${active.length}</div><div class="kpi-sub">+${players.length - active.length} sheet-only</div></div>
+    <div class="kpi"><div class="kpi-label">Combined Power</div><div class="kpi-val">${fmtPower(totalPower)}</div><div class="kpi-sub">Avg ${fmtPower(avgPower)} / member</div></div>
+    <div class="kpi"><div class="kpi-label">Furnace FC10</div><div class="kpi-val">${fc10}</div><div class="kpi-sub">${Math.round((fc10 / Math.max(active.length, 1)) * 100)}% of alliance</div></div>
+    <div class="kpi"><div class="kpi-label">T12 Players</div><div class="kpi-val">${t12}</div><div class="kpi-sub">Reported T12 troops</div></div>
+    <div class="kpi"><div class="kpi-label">SVS Available</div><div class="kpi-val">${svsAvail}</div><div class="kpi-sub">Confirmed for SVS</div></div>
+  `;
+
+  const rankKeys = ["R5", "R4", "R3", "R2", "R1"];
+  document.getElementById("overviewRankCards").innerHTML = rankKeys.map(rk => {
+    const list = players.filter(p => p.rank === rk);
+    const pwr = list.reduce((s, p) => s + (Number(p.power) || 0), 0);
+    const rFc10 = list.filter(p => p.fc === "FC10").length;
+    return `
+      <div class="rank-card" data-jump-rank="${rk}">
+        <div class="rank-card-top">
+          <span class="rank-badge rank-${rk}">${rk}</span>
+          <span class="rank-card-title">${esc(RANK_META[rk].label.split("·")[1].trim())}</span>
+        </div>
+        <div class="rank-card-stats">
+          <div><strong>${list.length}</strong> ${list.length === 1 ? "member" : "members"} &middot; <strong>${fmtPower(pwr)}</strong></div>
+          <div>${rFc10} FC10 &middot; ${list.filter(p => p.svsStatus === "Available").length} SVS Ready</div>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  document.querySelectorAll("[data-jump-rank]").forEach(el => {
+    el.addEventListener("click", () => {
+      activeRankFilter = el.dataset.jumpRank;
+      document.querySelectorAll("#rankFilterPills .pill").forEach(b => b.classList.toggle("active", b.dataset.rank === activeRankFilter));
+      switchTab("ranks");
+    });
+  });
+
+  const maxHeroCount = Math.max(1, ...ALL_HEROES.map(h => players.filter(p => (p.heroes || {})[h] === "Yes").length));
+  document.getElementById("overviewHeroBars").innerHTML = ALL_HEROES.map(h => {
+    const cnt = players.filter(p => (p.heroes || {})[h] === "Yes").length;
+    const pct = Math.round((cnt / maxHeroCount) * 100);
+    const isPoll = POLL_HEROES.includes(h);
+    return `
+      <div class="bar-row">
+        <div>${esc(h)} ${isPoll ? '<span class="muted">★</span>' : ''}</div>
+        <div class="bar-track"><div class="bar-fill ${isPoll ? '' : 'gold'}" style="width:${pct}%"></div></div>
+        <div class="bar-val">${cnt}</div>
+      </div>
+    `;
+  }).join("");
+
+  const fcLevels = ["FC10", "FC9", "FC8", "FC7", "FC6", "FC5"];
+  const maxFc = Math.max(1, ...fcLevels.map(f => active.filter(p => p.fc === f).length));
+  document.getElementById("overviewFcBars").innerHTML = fcLevels.map(f => {
+    const cnt = active.filter(p => p.fc === f).length;
+    const pct = Math.round((cnt / maxFc) * 100);
+    return `
+      <div class="bar-row">
+        <div><span class="fc-badge fc-${f}">${f}</span></div>
+        <div class="bar-track"><div class="bar-fill ${f === 'FC10' ? 'gold' : ''}" style="width:${pct}%"></div></div>
+        <div class="bar-val">${cnt}</div>
+      </div>
+    `;
+  }).join("");
+}
+
+/* ---------- TAB 2: RANKS ---------- */
+function renderRanks() {
+  const q = document.getElementById("rankSearch").value.trim().toLowerCase();
+  const ranksToShow = activeRankFilter === "ALL" ? ["R5", "R4", "R3", "R2", "R1", "Sheet"] : [activeRankFilter];
+
+  const html = ranksToShow.map(rk => {
+    const list = players
+      .filter(p => p.rank === rk)
+      .filter(p => !q || p.name.toLowerCase().includes(q) || (p.playerId || "").includes(q))
+      .sort((a, b) => (b.power || 0) - (a.power || 0));
+
+    if (!list.length) return "";
+    const pwr = list.reduce((s, p) => s + (Number(p.power) || 0), 0);
+    const fc10 = list.filter(p => p.fc === "FC10").length;
+
+    return `
+      <div class="rank-section">
+        <div class="rank-section-head">
+          <div class="rank-section-title">
+            <span class="rank-badge rank-${rk}">${rk}</span>
+            <span>${esc(RANK_META[rk].label)}</span>
+          </div>
+          <div class="muted">${list.length} ${list.length === 1 ? "player" : "players"} &middot; ${fmtPower(pwr)} total &middot; ${fc10} FC10</div>
+        </div>
+        <div class="player-cards-grid">
+          ${list.map(p => {
+            const pollCnt = countMaxHeroes(p, POLL_HEROES);
+            const hasT12 = p.tInf === "T12" || p.tLan === "T12" || p.tMm === "T12";
+            return `
+              <div class="p-card" data-open-player="${p.id}">
+                <div class="p-card-top">
+                  <div class="p-name">${esc(p.name)}</div>
+                  ${p.fc ? `<span class="fc-badge fc-${esc(p.fc)}">${esc(p.fc)}</span>` : ""}
+                </div>
+                <div class="p-meta">
+                  <span>⚡ ${fmtPower(p.power)}</span>
+                  ${pollCnt > 0 ? `<span class="tag tag-yes">⚔️ ${pollCnt}/7</span>` : ""}
+                  ${hasT12 ? `<span class="tag tag-t12">T12</span>` : ""}
+                  ${p.svsStatus === "Available" ? `<span class="tag tag-yes">SVS ✓</span>` : ""}
+                </div>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  document.getElementById("ranksContainer").innerHTML = html || `<div class="panel muted">No players match your filter.</div>`;
+}
+
+document.getElementById("rankFilterPills").addEventListener("click", e => {
+  const btn = e.target.closest(".pill");
+  if (!btn) return;
+  activeRankFilter = btn.dataset.rank;
+  document.querySelectorAll("#rankFilterPills .pill").forEach(b => b.classList.toggle("active", b === btn));
+  renderRanks();
+});
+document.getElementById("rankSearch").addEventListener("input", renderRanks);
+
+/* ---------- TAB 3: FULL ROSTER ---------- */
+function renderRoster() {
+  const q = document.getElementById("rosterSearch").value.trim().toLowerCase();
+  const r = document.getElementById("fRank").value;
+  const fc = document.getElementById("fFc").value;
+  const tr = document.getElementById("fTroop").value;
+  const hr = document.getElementById("fHero").value;
+  const sv = document.getElementById("fSvs").value;
+  const sort = document.getElementById("fSort").value;
+
+  let list = players.filter(p => {
+    if (q && !p.name.toLowerCase().includes(q) && !(p.playerId || "").includes(q) && !(p.sheetName || "").toLowerCase().includes(q)) return false;
+    if (r && p.rank !== r) return false;
+    if (fc && p.fc !== fc) return false;
+    if (tr === "T12" && !(p.tInf === "T12" || p.tLan === "T12" || p.tMm === "T12")) return false;
+    if (tr === "T11" && !["T11", "T12"].some(t => p.tInf === t || p.tLan === t || p.tMm === t)) return false;
+    if (hr && (p.heroes || {})[hr] !== "Yes") return false;
+    if (sv && p.svsStatus !== sv) return false;
+    return true;
+  });
+
+  list.sort((a, b) => {
+    if (sort === "power-desc") return (b.power || 0) - (a.power || 0);
+    if (sort === "rank-asc") return (RANK_ORDER[a.rank] - RANK_ORDER[b.rank]) || ((b.power || 0) - (a.power || 0));
+    if (sort === "fc-desc") return (fcNum(b.fc) - fcNum(a.fc)) || ((b.power || 0) - (a.power || 0));
+    if (sort === "heroes-desc") return (countMaxHeroes(b) - countMaxHeroes(a)) || ((b.power || 0) - (a.power || 0));
+    if (sort === "name-asc") return a.name.localeCompare(b.name);
+    return 0;
+  });
+
+  const pwrSum = list.reduce((s, p) => s + (Number(p.power) || 0), 0);
+  document.getElementById("rosterMeta").textContent = `Showing ${list.length} of ${players.length} players · Combined power: ${fmtPower(pwrSum)}`;
+
+  document.getElementById("rosterTbody").innerHTML = list.map((p, idx) => {
+    const voted = POLL_HEROES.filter(h => (p.heroes || {})[h] === "Yes");
+    const svsTag = p.svsStatus === "Available"
+      ? `<span class="tag tag-yes">Available</span>`
+      : p.svsStatus === "Not Available"
+      ? `<span class="tag tag-no">Unavailable</span>`
+      : `<span class="muted">—</span>`;
+    return `
+      <tr data-open-player="${p.id}">
+        <td class="muted">${idx + 1}</td>
+        <td><span class="rank-badge rank-${esc(p.rank)}">${esc(p.rank)}</span></td>
+        <td><strong>${esc(p.name)}</strong>${p.playerId ? `<div class="muted" style="font-size:11px">ID: ${esc(p.playerId)}</div>` : ""}</td>
+        <td><strong>${fmtPower(p.power)}</strong></td>
+        <td>${p.fc ? `<span class="fc-badge fc-${esc(p.fc)}">${esc(p.fc)}</span>` : "—"}</td>
+        <td>${troopBadges(p)}</td>
+        <td>${voted.length ? voted.map(h => `<span class="tag tag-yes">${esc(h)}</span>`).join(" ") : '<span class="muted">—</span>'}</td>
+        <td>${svsTag}</td>
+      </tr>
+    `;
+  }).join("");
+}
+
+["rosterSearch", "fRank", "fFc", "fTroop", "fHero", "fSvs", "fSort"].forEach(id => {
+  document.getElementById(id).addEventListener("input", renderRoster);
+  document.getElementById(id).addEventListener("change", renderRoster);
+});
+
+/* ---------- TAB 4: HEROES ---------- */
+function renderHeroChips() {
+  document.getElementById("heroSelectorChips").innerHTML = ALL_HEROES.map(h => {
+    const cnt = players.filter(p => (p.heroes || {})[h] === "Yes").length;
+    return `<button class="pill ${activeHeroChip === h ? "active" : ""}" data-hchip="${esc(h)}">${esc(h)} (${cnt})</button>`;
+  }).join("");
+}
+
+function renderHeroes() {
+  renderHeroChips();
+  const rk = document.getElementById("heroRankFilter").value;
+  const q = document.getElementById("heroSearch").value.trim().toLowerCase();
+  const filtered = players
+    .filter(p => (!rk || p.rank === rk) && (!q || p.name.toLowerCase().includes(q)))
+    .sort((a, b) => (b.power || 0) - (a.power || 0));
+
+  const container = document.getElementById("heroesContent");
+
+  if (activeHeroView === "by-hero") {
+    document.getElementById("heroSelectorChips").style.display = "flex";
+    const owners = filtered.filter(p => (p.heroes || {})[activeHeroChip] === "Yes");
+    container.innerHTML = `
+      <div class="panel">
+        <div class="panel-head">
+          <h3>⚔️ ${esc(activeHeroChip)} (MAX Skills) — ${owners.length} players</h3>
+          <span class="muted">Sorted by Power ↓</span>
+        </div>
+        <div class="player-cards-grid">
+          ${owners.map(p => `
+            <div class="p-card" data-open-player="${p.id}">
+              <div class="p-card-top">
+                <div class="p-name">${esc(p.name)}</div>
+                <span class="rank-badge rank-${esc(p.rank)}">${esc(p.rank)}</span>
+              </div>
+              <div class="p-meta">
+                <span>⚡ ${fmtPower(p.power)}</span>
+                ${p.fc ? `<span class="fc-badge fc-${esc(p.fc)}">${esc(p.fc)}</span>` : ""}
+                ${p.svsStatus === "Available" ? `<span class="tag tag-yes">SVS ✓</span>` : ""}
+              </div>
+            </div>
+          `).join("") || `<div class="muted">No players match this filter.</div>`}
+        </div>
+      </div>
+    `;
+  } else {
+    document.getElementById("heroSelectorChips").style.display = "none";
+    const withAny = filtered.filter(p => countMaxHeroes(p) > 0);
+    container.innerHTML = `
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Rank</th>
+              <th>Player</th>
+              <th>Power</th>
+              <th class="c">Total</th>
+              ${POLL_HEROES.map(h => `<th class="c">${esc(h)}</th>`).join("")}
+            </tr>
+          </thead>
+          <tbody>
+            ${withAny.map(p => `
+              <tr data-open-player="${p.id}">
+                <td><span class="rank-badge rank-${esc(p.rank)}">${esc(p.rank)}</span></td>
+                <td><strong>${esc(p.name)}</strong></td>
+                <td>${fmtPower(p.power)}</td>
+                <td class="c"><strong>${countMaxHeroes(p, POLL_HEROES)}</strong></td>
+                ${POLL_HEROES.map(h => (p.heroes || {})[h] === "Yes"
+                  ? `<td class="c chk-yes">✓</td>`
+                  : `<td class="c chk-no">–</td>`).join("")}
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+}
+
+document.getElementById("heroViewToggle").addEventListener("click", e => {
+  const btn = e.target.closest(".pill");
+  if (!btn) return;
+  activeHeroView = btn.dataset.hview;
+  document.querySelectorAll("#heroViewToggle .pill").forEach(b => b.classList.toggle("active", b === btn));
+  renderHeroes();
+});
+document.getElementById("heroSelectorChips").addEventListener("click", e => {
+  const btn = e.target.closest(".pill");
+  if (!btn) return;
+  activeHeroChip = btn.dataset.hchip;
+  renderHeroes();
+});
+document.getElementById("heroRankFilter").addEventListener("change", renderHeroes);
+document.getElementById("heroSearch").addEventListener("input", renderHeroes);
+
+/* ---------- TAB 5: TROOPS & CAMPS ---------- */
+function renderTroops() {
+  const t12Inf = players.filter(p => p.tInf === "T12").length;
+  const t12Lan = players.filter(p => p.tLan === "T12").length;
+  const t12Mm = players.filter(p => p.tMm === "T12").length;
+  const t11Any = players.filter(p => ["T11", "T12"].some(t => p.tInf === t || p.tLan === t || p.tMm === t)).length;
+
+  document.getElementById("troopsKpis").innerHTML = `
+    <div class="kpi"><div class="kpi-label">T12 Infantry</div><div class="kpi-val">${t12Inf}</div><div class="kpi-sub">Reported</div></div>
+    <div class="kpi"><div class="kpi-label">T12 Lancer</div><div class="kpi-val">${t12Lan}</div><div class="kpi-sub">Reported</div></div>
+    <div class="kpi"><div class="kpi-label">T12 Marksman</div><div class="kpi-val">${t12Mm}</div><div class="kpi-sub">Reported</div></div>
+    <div class="kpi"><div class="kpi-label">T11+ Players</div><div class="kpi-val">${t11Any}</div><div class="kpi-sub">At least one T11/T12</div></div>
+  `;
+
+  const q = document.getElementById("troopSearch").value.trim().toLowerCase();
+  const list = players
+    .filter(p => {
+      if (q && !p.name.toLowerCase().includes(q)) return false;
+      if (activeTroopFilter === "ANY_T12") return p.tInf === "T12" || p.tLan === "T12" || p.tMm === "T12";
+      if (activeTroopFilter === "T12_INF") return p.tInf === "T12";
+      if (activeTroopFilter === "T12_LAN") return p.tLan === "T12";
+      if (activeTroopFilter === "T12_MM") return p.tMm === "T12";
+      if (activeTroopFilter === "ALL_T11") return ["T11", "T12"].some(t => p.tInf === t || p.tLan === t || p.tMm === t);
+      return true;
+    })
+    .sort((a, b) => (b.power || 0) - (a.power || 0));
+
+  const tierTag = v => v === "T12" ? `<span class="tag tag-t12">T12</span>` : v === "T11" ? `<span class="tag tag-t11">T11</span>` : `<span class="muted">${esc(v || "—")}</span>`;
+
+  document.getElementById("troopsTbody").innerHTML = list.map(p => `
+    <tr data-open-player="${p.id}">
+      <td><span class="rank-badge rank-${esc(p.rank)}">${esc(p.rank)}</span></td>
+      <td><strong>${esc(p.name)}</strong></td>
+      <td>${fmtPower(p.power)}</td>
+      <td>${p.fc ? `<span class="fc-badge fc-${esc(p.fc)}">${esc(p.fc)}</span>` : "—"}</td>
+      <td>${esc(p.infCamp || "—")}</td>
+      <td>${esc(p.lanCamp || "—")}</td>
+      <td>${esc(p.mmCamp || "—")}</td>
+      <td>${tierTag(p.tInf)}</td>
+      <td>${tierTag(p.tLan)}</td>
+      <td>${tierTag(p.tMm)}</td>
+    </tr>
+  `).join("");
+}
+
+document.getElementById("troopQuickFilters").addEventListener("click", e => {
+  const btn = e.target.closest(".pill");
+  if (!btn) return;
+  activeTroopFilter = btn.dataset.tfilter;
+  document.querySelectorAll("#troopQuickFilters .pill").forEach(b => b.classList.toggle("active", b === btn));
+  renderTroops();
+});
+document.getElementById("troopSearch").addEventListener("input", renderTroops);
+
+/* ---------- TAB 6: SVS SCHEDULE ---------- */
+function renderSvs() {
+  const allAvail = players.filter(p => p.svsStatus === "Available" || SVS_SLOTS.some(s => (p.svsSlots || {})[s] === "Yes"));
+  const allPwr = allAvail.reduce((s, p) => s + (Number(p.power) || 0), 0);
+
+  let cardsHtml = `
+    <div class="svs-card ${activeSvsSlot === "ALL" ? "active" : ""}" data-svs-slot="ALL">
+      <div class="svs-hour">All SVS Available</div>
+      <div class="svs-count">${allAvail.length}</div>
+      <div class="muted">${fmtPower(allPwr)} total power</div>
+    </div>
+  `;
+
+  cardsHtml += SVS_SLOTS.map(slot => {
+    const list = players.filter(p => (p.svsSlots || {})[slot] === "Yes");
+    const pwr = list.reduce((s, p) => s + (Number(p.power) || 0), 0);
+    return `
+      <div class="svs-card ${activeSvsSlot === slot ? "active" : ""}" data-svs-slot="${slot}">
+        <div class="svs-hour">${slot} UTC</div>
+        <div class="svs-count">${list.length}</div>
+        <div class="muted">${fmtPower(pwr)} power</div>
+      </div>
+    `;
+  }).join("");
+
+  document.getElementById("svsSlotCards").innerHTML = cardsHtml;
+
+  const list = (activeSvsSlot === "ALL"
+    ? allAvail
+    : players.filter(p => (p.svsSlots || {})[activeSvsSlot] === "Yes")
+  ).sort((a, b) => (b.power || 0) - (a.power || 0));
+
+  const pwr = list.reduce((s, p) => s + (Number(p.power) || 0), 0);
+  document.getElementById("svsSelectedTitle").textContent = activeSvsSlot === "ALL"
+    ? "Available Players — All SVS Slots"
+    : `Available Players — ${activeSvsSlot} UTC`;
+  document.getElementById("svsSelectedMeta").textContent = `${list.length} players · ${fmtPower(pwr)} combined power`;
+
+  document.getElementById("svsTbody").innerHTML = list.map(p => {
+    const topH = POLL_HEROES.filter(h => (p.heroes || {})[h] === "Yes").slice(0, 4).join(", ");
+    return `
+      <tr data-open-player="${p.id}">
+        <td><span class="rank-badge rank-${esc(p.rank)}">${esc(p.rank)}</span></td>
+        <td><strong>${esc(p.name)}</strong></td>
+        <td>${fmtPower(p.power)}</td>
+        <td>${p.fc ? `<span class="fc-badge fc-${esc(p.fc)}">${esc(p.fc)}</span>` : "—"}</td>
+        <td>${troopBadges(p)}</td>
+        ${SVS_SLOTS.map(s => (p.svsSlots || {})[s] === "Yes" ? `<td class="c chk-yes">✓</td>` : `<td class="c chk-no">–</td>`).join("")}
+        <td class="muted">${esc(topH || "—")}</td>
+        <td class="muted">${esc(p.notes || "")}</td>
+      </tr>
+    `;
+  }).join("");
+}
+
+document.getElementById("svsSlotCards").addEventListener("click", e => {
+  const card = e.target.closest(".svs-card");
+  if (!card) return;
+  activeSvsSlot = card.dataset.svsSlot;
+  renderSvs();
+});
+
+/* ---------- TAB 7: SCREENSHOT IMPORTER ---------- */
+const dropzone = document.getElementById("dropzone");
+const fileInput = document.getElementById("fileInput");
+
+document.getElementById("impEngine").addEventListener("change", e => {
+  document.getElementById("geminiKeyWrap").classList.toggle("hidden", e.target.value !== "gemini");
+});
+
+const savedGemKey = localStorage.getItem(GEMINI_KEY_STORAGE);
+if (savedGemKey) document.getElementById("impGeminiKey").value = savedGemKey;
+
+dropzone.addEventListener("click", () => fileInput.click());
+dropzone.addEventListener("dragover", e => { e.preventDefault(); dropzone.classList.add("dragover"); });
+dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+dropzone.addEventListener("drop", e => {
+  e.preventDefault();
+  dropzone.classList.remove("dragover");
+  addUploadedFiles(e.dataTransfer.files);
+});
+fileInput.addEventListener("change", e => addUploadedFiles(e.target.files));
+
+function addUploadedFiles(fileList) {
+  const imgs = Array.from(fileList).filter(f => f.type.startsWith("image/"));
+  uploadedFiles.push(...imgs);
+  renderThumbs();
+}
+
+function renderThumbs() {
+  const grid = document.getElementById("thumbGrid");
+  grid.innerHTML = "";
+  uploadedFiles.forEach(file => {
+    const url = URL.createObjectURL(file);
+    const div = document.createElement("div");
+    div.className = "thumb-item";
+    div.innerHTML = `<img src="${url}" alt="" /><div class="thumb-name">${esc(file.name)}</div>`;
+    grid.appendChild(div);
+  });
+  document.getElementById("btnAnalyzeShots").disabled = uploadedFiles.length === 0;
+  document.getElementById("impStatus").textContent = uploadedFiles.length ? `${uploadedFiles.length} screenshot(s) ready to analyze.` : "";
+}
+
+document.getElementById("btnClearShots").addEventListener("click", () => {
+  uploadedFiles = [];
+  extractedRows = [];
+  fileInput.value = "";
+  renderThumbs();
+  document.getElementById("impPreviewPanel").classList.add("hidden");
+});
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result.split(",")[1]);
+    r.onerror = reject;
+    r.readAsDataURL(file);
+  });
+}
+
+function findMatchingPlayer(name) {
+  const clean = String(name || "").trim().toLowerCase();
+  if (!clean) return null;
+  let match = players.find(p => p.name.toLowerCase() === clean || (p.sheetName || "").toLowerCase() === clean);
+  if (match) return match;
+  // Fuzzy alpha-only fallback
+  const alpha = clean.replace(/[^a-z0-9]/g, "");
+  if (alpha.length >= 3) {
+    match = players.find(p => {
+      const pa = p.name.toLowerCase().replace(/[^a-z0-9]/g, "");
+      const sa = (p.sheetName || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      return (pa && pa === alpha) || (sa && sa === alpha);
+    });
+  }
+  return match || null;
+}
+
+function parsePowerStr(raw) {
+  const m = String(raw || "").match(/([\d.]+)\s*([BM])/i);
+  if (!m) return 0;
+  const val = parseFloat(m[1]);
+  return m[2].toUpperCase() === "B" ? Math.round(val * 1000 * 10) / 10 : val;
+}
+
+function applyTroopOverrideObj(troopOverride) {
+  const res = { tInf: "", tLan: "", tMm: "" };
+  if (troopOverride === "ALL_T12") { res.tInf = "T12"; res.tLan = "T12"; res.tMm = "T12"; }
+  else if (troopOverride === "ALL_T11") { res.tInf = "T11"; res.tLan = "T11"; res.tMm = "T11"; }
+  else if (troopOverride === "INF_T12") res.tInf = "T12";
+  else if (troopOverride === "INF_T11") res.tInf = "T11";
+  else if (troopOverride === "LAN_T12") res.tLan = "T12";
+  else if (troopOverride === "LAN_T11") res.tLan = "T11";
+  else if (troopOverride === "MM_T12") res.tMm = "T12";
+  else if (troopOverride === "MM_T11") res.tMm = "T11";
+  return res;
+}
+
+function troopRankVal(t) {
+  return t === "T12" ? 3 : t === "T11" ? 2 : t === "None" ? 1 : 0;
+}
+
+async function analyzeWithGemini(files, apiKey, shotType, heroOverride, troopOverride) {
+  const results = [];
+  const status = document.getElementById("impStatus");
+  const ov = applyTroopOverrideObj(troopOverride);
+
+  for (let i = 0; i < files.length; i++) {
+    status.textContent = `Analyzing screenshot ${i + 1} of ${files.length} with Gemini Vision...`;
+    const b64 = await fileToBase64(files[i]);
+    const prompt = `Extract all Whiteout Survival players visible in this screenshot as strict JSON:
+{"screenType":"roster|poll|troops","pollOption":null_or_1_to_7,"players":[{"name":"string","rank":"R5|R4|R3|R2|R1|","powerM":number_in_millions,"fc":"FC10|FC9|...","tInf":"T12|T11|None|","tLan":"T12|T11|None|","tMm":"T12|T11|None|"}]}
+Notes: Convert B to millions (e.g. 1.3B = 1300). If poll screen says "selected option N", set pollOption to N. If troop tiers (T11/T12 Infantry, Lancer, Marksman) are shown, populate tInf, tLan, tMm. Return ONLY valid JSON.`;
+
+    const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{
+          parts: [
+            { text: prompt },
+            { inline_data: { mime_type: files[i].type || "image/jpeg", data: b64 } }
+          ]
+        }]
+      })
+    });
+    if (!resp.ok) throw new Error(`Gemini API error (${resp.status})`);
+    const data = await resp.json();
+    const txt = (data.candidates?.[0]?.content?.parts?.[0]?.text || "").replace(/```json|```/g, "").trim();
+    const parsed = JSON.parse(txt);
+    const optHero = heroOverride || (parsed.pollOption >= 1 && parsed.pollOption <= 7 ? POLL_HEROES[parsed.pollOption - 1] : "");
+    const isHeroPoll = shotType === "poll" || (shotType === "auto" && parsed.screenType === "poll" && !troopOverride);
+    for (const pl of (parsed.players || [])) {
+      results.push({
+        name: pl.name || "",
+        rank: pl.rank || "",
+        power: Number(pl.powerM) || 0,
+        fc: pl.fc || "",
+        tInf: ov.tInf || pl.tInf || "",
+        tLan: ov.tLan || pl.tLan || "",
+        tMm: ov.tMm || pl.tMm || "",
+        hero: isHeroPoll ? optHero : ""
+      });
+    }
+  }
+  return results;
+}
+
+async function loadTesseract() {
+  if (window.Tesseract) return window.Tesseract;
+  return new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
+    s.onload = () => resolve(window.Tesseract);
+    s.onerror = () => reject(new Error("Could not load Tesseract.js OCR library"));
+    document.head.appendChild(s);
+  });
+}
+
+async function analyzeWithOCR(files, shotType, heroOverride, troopOverride) {
+  const status = document.getElementById("impStatus");
+  status.textContent = "Loading built-in OCR engine...";
+  const Tesseract = await loadTesseract();
+  const results = [];
+  const ov = applyTroopOverrideObj(troopOverride);
+
+  for (let i = 0; i < files.length; i++) {
+    status.textContent = `Scanning screenshot ${i + 1} of ${files.length} with OCR...`;
+    const { data: { text } } = await Tesseract.recognize(files[i], "eng");
+    const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+
+    let detectedOption = null;
+    const optMatch = text.match(/option\s*(\d)/i);
+    if (optMatch) detectedOption = parseInt(optMatch[1], 10);
+    const isHeroPoll = shotType === "poll" || (shotType === "auto" && !troopOverride && (detectedOption !== null || /voted members/i.test(text)));
+    const hero = isHeroPoll ? (heroOverride || (detectedOption >= 1 && detectedOption <= 7 ? POLL_HEROES[detectedOption - 1] : "")) : "";
+
+    // Detect troop tiers mentioned in page text (e.g. "T12 Infantry", "T11 Marksman")
+    const detInf = /T12.*Inf|Inf.*T12/i.test(text) ? "T12" : /T11.*Inf|Inf.*T11/i.test(text) ? "T11" : "";
+    const detLan = /T12.*Lan|Lan.*T12/i.test(text) ? "T12" : /T11.*Lan|Lan.*T11/i.test(text) ? "T11" : "";
+    const detMm  = /T12.*Mark|Mark.*T12/i.test(text) ? "T12" : /T11.*Mark|Mark.*T11/i.test(text) ? "T11" : "";
+
+    let currentRank = "";
+    for (let li = 0; li < lines.length; li++) {
+      const line = lines[li];
+      const rHead = line.match(/\b(R[1-5])\b/);
+      if (rHead && /Bosses|Grunts|Fodder|Forgot|Leader/i.test(line)) {
+        currentRank = rHead[1];
+        continue;
+      }
+      const pwrMatch = line.match(/([\d.]+)\s*([BM])\b/i);
+      if (pwrMatch && li > 0) {
+        const power = parsePowerStr(pwrMatch[0]);
+        if (power < 50 || power > 5000) continue;
+        const prevLine = lines[li - 1].replace(/\bR[1-5]\b/g, "").replace(/[^a-zA-Z0-9_\s~'\-\.]/g, "").trim();
+        const nextLine = lines[li + 1] || "";
+        const fcMatch = (line + " " + nextLine).match(/\b(10|9|8|7|6|5)\b/);
+        const fc = fcMatch ? `FC${fcMatch[1]}` : "";
+        if (prevLine && prevLine.length >= 2 && !/Online|minute|hour|day|Voted/i.test(prevLine)) {
+          results.push({
+            name: prevLine,
+            rank: currentRank,
+            power,
+            fc,
+            tInf: ov.tInf || detInf,
+            tLan: ov.tLan || detLan,
+            tMm: ov.tMm || detMm,
+            hero
+          });
+        }
+      }
+    }
+  }
+  return results;
+}
+
+document.getElementById("btnAnalyzeShots").addEventListener("click", async () => {
+  requirePin(async () => {
+    const engine = document.getElementById("impEngine").value;
+    const shotType = document.getElementById("impType").value;
+    const heroOverride = document.getElementById("impHeroOverride").value;
+    const troopOverride = document.getElementById("impTroopOverride").value;
+    const status = document.getElementById("impStatus");
+    const btn = document.getElementById("btnAnalyzeShots");
+    btn.disabled = true;
+
+    try {
+      let raw = [];
+      if (engine === "gemini") {
+        const key = document.getElementById("impGeminiKey").value.trim();
+        if (!key) {
+          status.textContent = "Please enter your Gemini API key (or switch to Built-in Browser OCR).";
+          btn.disabled = false;
+          return;
+        }
+        localStorage.setItem(GEMINI_KEY_STORAGE, key);
+        raw = await analyzeWithGemini(uploadedFiles, key, shotType, heroOverride, troopOverride);
+      } else {
+        raw = await analyzeWithOCR(uploadedFiles, shotType, heroOverride, troopOverride);
+      }
+
+      // Deduplicate by lowercase name + hero
+      const seen = new Set();
+      extractedRows = [];
+      for (const r of raw) {
+        const key = `${r.name.toLowerCase()}|${r.hero}|${r.tInf}|${r.tLan}|${r.tMm}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const match = findMatchingPlayer(r.name);
+        extractedRows.push({
+          apply: true,
+          name: match ? match.name : r.name,
+          rank: r.rank || (match ? match.rank : "R3"),
+          power: r.power || (match ? match.power : 0),
+          fc: r.fc || (match ? match.fc : ""),
+          tInf: r.tInf || "",
+          tLan: r.tLan || "",
+          tMm: r.tMm || "",
+          hero: r.hero || "",
+          matchedId: match ? match.id : null,
+          matchedName: match ? match.name : null
+        });
+      }
+
+      status.textContent = extractedRows.length
+        ? `Done! Extracted ${extractedRows.length} entries. Review below and click Apply.`
+        : "No player entries detected. Try Gemini Vision AI for higher accuracy on stylized fonts.";
+      renderImportPreview();
+    } catch (err) {
+      status.textContent = `Error: ${err.message}`;
+    } finally {
+      btn.disabled = uploadedFiles.length === 0;
+    }
+  });
+});
+
+function renderImportPreview() {
+  const panel = document.getElementById("impPreviewPanel");
+  if (!extractedRows.length) {
+    panel.classList.add("hidden");
+    return;
+  }
+  panel.classList.remove("hidden");
+  const updates = extractedRows.filter(r => r.matchedId).length;
+  const adds = extractedRows.length - updates;
+  document.getElementById("impPreviewSummary").textContent = `${updates} existing player update(s) · ${adds} new player(s). Edit any field before applying.`;
+
+  const tierSelect = (i, field, val) => `
+    <select class="mini-select" data-imp-idx="${i}" data-imp-field="${field}">
+      <option value="">—</option>
+      ${["T12","T11","None"].map(t => `<option value="${t}" ${val === t ? "selected" : ""}>${t}</option>`).join("")}
+    </select>
+  `;
+
+  document.getElementById("impPreviewTbody").innerHTML = extractedRows.map((r, i) => `
+    <tr>
+      <td class="c"><input type="checkbox" data-imp-idx="${i}" data-imp-field="apply" ${r.apply ? "checked" : ""} /></td>
+      <td>${r.matchedId ? '<span class="tag tag-t11">UPDATE</span>' : '<span class="tag tag-yes">NEW</span>'}</td>
+      <td><input class="mini-input" data-imp-idx="${i}" data-imp-field="name" value="${esc(r.name)}" /></td>
+      <td>
+        <select class="mini-select" data-imp-idx="${i}" data-imp-field="rank">
+          ${["R5","R4","R3","R2","R1","Sheet"].map(rk => `<option value="${rk}" ${r.rank === rk ? "selected" : ""}>${rk}</option>`).join("")}
+        </select>
+      </td>
+      <td><input type="number" step="0.1" class="mini-input num" data-imp-idx="${i}" data-imp-field="power" value="${r.power || ""}" /></td>
+      <td>
+        <select class="mini-select" data-imp-idx="${i}" data-imp-field="fc">
+          <option value="">—</option>
+          ${["FC10","FC9","FC8","FC7","FC6","FC5"].map(f => `<option value="${f}" ${r.fc === f ? "selected" : ""}>${f}</option>`).join("")}
+        </select>
+      </td>
+      <td>${tierSelect(i, "tInf", r.tInf)}</td>
+      <td>${tierSelect(i, "tLan", r.tLan)}</td>
+      <td>${tierSelect(i, "tMm", r.tMm)}</td>
+      <td>
+        <select class="mini-select" data-imp-idx="${i}" data-imp-field="hero">
+          <option value="">—</option>
+          ${ALL_HEROES.map(h => `<option value="${esc(h)}" ${r.hero === h ? "selected" : ""}>${esc(h)}</option>`).join("")}
+        </select>
+      </td>
+      <td class="muted">${r.matchedName ? esc(r.matchedName) : "Will add as new"}</td>
+    </tr>
+  `).join("");
+}
+
+document.getElementById("impPreviewTbody").addEventListener("input", e => {
+  const el = e.target;
+  if (el.dataset.impIdx === undefined) return;
+  const idx = Number(el.dataset.impIdx);
+  const field = el.dataset.impField;
+  if (field === "apply") extractedRows[idx].apply = el.checked;
+  else if (field === "power") extractedRows[idx].power = parseFloat(el.value) || 0;
+  else extractedRows[idx][field] = el.value;
+});
+
+document.getElementById("btnApplyImport").addEventListener("click", () => {
+  requirePin(() => {
+    let updatedCount = 0;
+    let addedCount = 0;
+    for (const r of extractedRows) {
+      if (!r.apply || !r.name.trim()) continue;
+      const existing = r.matchedId ? players.find(p => p.id === r.matchedId) : findMatchingPlayer(r.name);
+      if (existing) {
+        if (r.rank) { existing.rank = r.rank; existing.rankTitle = RANK_META[r.rank]?.label || r.rank; }
+        if (r.power > 0) existing.power = r.power;
+        if (r.fc && fcNum(r.fc) >= fcNum(existing.fc)) existing.fc = r.fc;
+        if (r.tInf && troopRankVal(r.tInf) >= troopRankVal(existing.tInf)) existing.tInf = r.tInf;
+        if (r.tLan && troopRankVal(r.tLan) >= troopRankVal(existing.tLan)) existing.tLan = r.tLan;
+        if (r.tMm && troopRankVal(r.tMm) >= troopRankVal(existing.tMm)) existing.tMm = r.tMm;
+        if (r.hero) {
+          existing.heroes = existing.heroes || {};
+          existing.heroes[r.hero] = "Yes";
+        }
+        updatedCount++;
+      } else {
+        const heroesObj = {};
+        if (r.hero) heroesObj[r.hero] = "Yes";
+        players.push({
+          id: Math.max(0, ...players.map(p => p.id)) + 1,
+          name: r.name.trim(),
+          sheetName: "",
+          playerId: "",
+          rank: r.rank || "R3",
+          rankTitle: RANK_META[r.rank || "R3"]?.label || "R3",
+          power: r.power || 0,
+          fc: r.fc || "",
+          infCamp: "", mmCamp: "", lanCamp: "",
+          tInf: r.tInf || "", tLan: r.tLan || "", tMm: r.tMm || "",
+          heroes: heroesObj,
+          svsStatus: "",
+          svsSlots: {},
+          notes: "Imported from screenshot"
+        });
+        addedCount++;
+      }
+    }
+    savePlayers();
+    renderAll();
+    document.getElementById("impStatus").textContent = `✅ Applied! Updated ${updatedCount} player(s) and added ${addedCount} new player(s) across all tabs.`;
+    extractedRows = [];
+    document.getElementById("impPreviewPanel").classList.add("hidden");
+  });
+});
+
+/* ---------- TAB 8: ADD / EDIT / DELETE PLAYER ---------- */
+function populateEditorControls() {
+  const sel = document.getElementById("editorSelectExisting");
+  const prev = sel.value;
+  sel.innerHTML = `<option value="">+ Create New Player</option>` +
+    [...players].sort((a, b) => a.name.localeCompare(b.name))
+      .map(p => `<option value="${p.id}">${esc(p.name)} (${esc(p.rank)})</option>`).join("");
+  if (prev && players.some(p => String(p.id) === prev)) sel.value = prev;
+
+  if (!document.getElementById("edHeroesGrid").children.length) {
+    document.getElementById("edHeroesGrid").innerHTML = ALL_HEROES.map(h =>
+      `<label class="check-pill"><input type="checkbox" name="edHero" value="${esc(h)}" /> ${esc(h)}</label>`
+    ).join("");
+  }
+  if (!document.getElementById("edSvsGrid").children.length) {
+    document.getElementById("edSvsGrid").innerHTML = SVS_SLOTS.map(s =>
+      `<label class="check-pill"><input type="checkbox" name="edSlot" value="${s}" /> ${s} UTC</label>`
+    ).join("");
+  }
+}
+
+function loadPlayerIntoEditor(playerId) {
+  populateEditorControls();
+  const p = players.find(x => x.id === Number(playerId));
+  document.getElementById("editorSaveMsg").textContent = "";
+  document.getElementById("editorSelectExisting").value = p ? String(p.id) : "";
+  document.getElementById("btnDeletePlayer").classList.toggle("hidden", !p);
+  const passMap = loadPasscodes();
+  document.getElementById("btnResetPlayerPasscode").classList.toggle("hidden", !(p && passMap[String(p.id)]));
+  document.getElementById("editorHeading").textContent = p ? `Editing: ${p.name}` : "Add New Alliance Member";
+  document.getElementById("edId").value = p ? p.id : "";
+  document.getElementById("edName").value = p ? p.name : "";
+  document.getElementById("edPlayerId").value = p ? (p.playerId || "") : "";
+  document.getElementById("edRank").value = p ? p.rank : "R3";
+  document.getElementById("edPower").value = p && p.power ? p.power : "";
+  document.getElementById("edFc").value = p ? (p.fc || "") : "";
+  document.getElementById("edSvsStatus").value = p ? (p.svsStatus || "") : "";
+  document.getElementById("edTInf").value = p ? (p.tInf || "") : "";
+  document.getElementById("edTLan").value = p ? (p.tLan || "") : "";
+  document.getElementById("edTMm").value = p ? (p.tMm || "") : "";
+  document.getElementById("edInfCamp").value = p ? (p.infCamp || "") : "";
+  document.getElementById("edLanCamp").value = p ? (p.lanCamp || "") : "";
+  document.getElementById("edMmCamp").value = p ? (p.mmCamp || "") : "";
+  document.getElementById("edNotes").value = p ? (p.notes || "") : "";
+
+  document.querySelectorAll('input[name="edHero"]').forEach(cb => {
+    cb.checked = !!(p && p.heroes && p.heroes[cb.value] === "Yes");
+  });
+  document.querySelectorAll('input[name="edSlot"]').forEach(cb => {
+    cb.checked = !!(p && p.svsSlots && p.svsSlots[cb.value] === "Yes");
+  });
+}
+
+function deletePlayerById(playerId) {
+  const p = players.find(x => x.id === Number(playerId));
+  if (!p) return;
+  if (!confirm(`Delete "${p.name}" from the alliance roster?`)) return;
+  players = players.filter(x => x.id !== p.id);
+  savePlayers();
+  closeModal();
+  renderAll();
+  loadPlayerIntoEditor(null);
+  document.getElementById("editorSaveMsg").textContent = `🗑️ Deleted ${p.name}`;
+}
+
+document.getElementById("editorSelectExisting").addEventListener("change", e => {
+  loadPlayerIntoEditor(e.target.value || null);
+});
+
+document.getElementById("btnDeletePlayer").addEventListener("click", () => {
+  const idVal = document.getElementById("edId").value;
+  if (!idVal) return;
+  requirePin(() => deletePlayerById(Number(idVal)));
+});
+
+document.getElementById("btnResetPlayerPasscode").addEventListener("click", () => {
+  const idVal = document.getElementById("edId").value;
+  if (!idVal) return;
+  requirePin(() => {
+    const p = players.find(x => x.id === Number(idVal));
+    if (!p) return;
+    if (!confirm(`Reset personal passcode for "${p.name}" so they can set a new one?`)) return;
+    const passMap = loadPasscodes();
+    delete passMap[String(p.id)];
+    savePasscodes(passMap);
+    document.getElementById("btnResetPlayerPasscode").classList.add("hidden");
+    document.getElementById("editorSaveMsg").textContent = `🔓 Passcode reset for ${p.name}`;
+  });
+});
+
+document.getElementById("playerForm").addEventListener("submit", e => {
+  e.preventDefault();
+  requirePin(() => {
+    const idVal = document.getElementById("edId").value;
+    const rank = document.getElementById("edRank").value;
+    const heroesObj = {};
+    document.querySelectorAll('input[name="edHero"]').forEach(cb => {
+      heroesObj[cb.value] = cb.checked ? "Yes" : "No";
+    });
+    const slotsObj = {};
+    document.querySelectorAll('input[name="edSlot"]').forEach(cb => {
+      slotsObj[cb.value] = cb.checked ? "Yes" : "No";
+    });
+
+    const record = {
+      id: idVal ? Number(idVal) : (Math.max(0, ...players.map(p => p.id)) + 1),
+      name: document.getElementById("edName").value.trim(),
+      playerId: document.getElementById("edPlayerId").value.trim(),
+      rank,
+      rankTitle: RANK_META[rank]?.label || rank,
+      power: parseFloat(document.getElementById("edPower").value) || 0,
+      fc: document.getElementById("edFc").value,
+      svsStatus: document.getElementById("edSvsStatus").value,
+      tInf: document.getElementById("edTInf").value,
+      tLan: document.getElementById("edTLan").value,
+      tMm: document.getElementById("edTMm").value,
+      infCamp: document.getElementById("edInfCamp").value.trim(),
+      lanCamp: document.getElementById("edLanCamp").value.trim(),
+      mmCamp: document.getElementById("edMmCamp").value.trim(),
+      heroes: heroesObj,
+      svsSlots: slotsObj,
+      notes: document.getElementById("edNotes").value.trim()
+    };
+
+    const idx = players.findIndex(p => p.id === record.id);
+    if (idx >= 0) players[idx] = { ...players[idx], ...record };
+    else players.push(record);
+
+    savePlayers();
+    renderAll();
+    loadPlayerIntoEditor(record.id);
+    document.getElementById("editorSaveMsg").textContent = "✓ Saved locally!";
+  });
+});
+
+document.getElementById("btnResetData").addEventListener("click", () => {
+  requirePin(() => {
+    if (!confirm("Reset all local edits back to the original imported screenshots & Google Sheet data?")) return;
+    localStorage.removeItem(STORAGE_KEY);
+    players = loadPlayers();
+    renderAll();
+    loadPlayerIntoEditor(null);
+  });
+});
+
+/* ---------- PLAYER DETAIL MODAL ---------- */
+function openPlayerModal(id) {
+  const p = players.find(x => x.id === Number(id));
+  if (!p) return;
+  currentModalPlayerId = p.id;
+
+  const badge = document.getElementById("modalRankBadge");
+  badge.className = `rank-badge rank-${p.rank}`;
+  badge.textContent = p.rank;
+  document.getElementById("modalName").textContent = p.name;
+  document.getElementById("modalSub").textContent = [
+    RANK_META[p.rank]?.label,
+    p.playerId ? `ID: ${p.playerId}` : null,
+    p.sheetName && p.sheetName !== p.name ? `Previous/Sheet Name: ${p.sheetName}` : null
+  ].filter(Boolean).join(" · ");
+
+  const maxed = ALL_HEROES.filter(h => (p.heroes || {})[h] === "Yes");
+  const svsHours = SVS_SLOTS.filter(s => (p.svsSlots || {})[s] === "Yes");
+
+  document.getElementById("modalBody").innerHTML = `
+    <div class="detail-grid">
+      <div class="detail-box"><div class="k">Power</div><div class="v">${fmtPower(p.power)}</div></div>
+      <div class="detail-box"><div class="k">Furnace</div><div class="v">${esc(p.fc || "—")}</div></div>
+      <div class="detail-box"><div class="k">SVS Status</div><div class="v">${esc(p.svsStatus || "Unknown")}</div></div>
+      <div class="detail-box"><div class="k">Infantry</div><div class="v">${esc(p.tInf || "—")} <span class="muted">${esc(p.infCamp || "")}</span></div></div>
+      <div class="detail-box"><div class="k">Lancer</div><div class="v">${esc(p.tLan || "—")} <span class="muted">${esc(p.lanCamp || "")}</span></div></div>
+      <div class="detail-box"><div class="k">Marksman</div><div class="v">${esc(p.tMm || "—")} <span class="muted">${esc(p.mmCamp || "")}</span></div></div>
+    </div>
+    <div>
+      <div class="field-label">MAX Skill Heroes (${maxed.length})</div>
+      <div class="pill-group">${maxed.length ? maxed.map(h => `<span class="tag tag-yes">${esc(h)}</span>`).join("") : '<span class="muted">No MAX heroes recorded</span>'}</div>
+    </div>
+    <div>
+      <div class="field-label">SVS UTC Slots</div>
+      <div class="pill-group">${svsHours.length ? svsHours.map(s => `<span class="tag tag-t11">${s} UTC</span>`).join("") : '<span class="muted">None recorded</span>'}</div>
+    </div>
+    ${p.notes ? `<div><div class="field-label">Notes</div><div>${esc(p.notes)}</div></div>` : ""}
+  `;
+
+  document.getElementById("playerModal").classList.remove("hidden");
+}
+
+function closeModal() {
+  document.getElementById("playerModal").classList.add("hidden");
+}
+
+document.addEventListener("click", e => {
+  const trigger = e.target.closest("[data-open-player]");
+  if (trigger) openPlayerModal(trigger.dataset.openPlayer);
+});
+document.getElementById("modalClose").addEventListener("click", closeModal);
+document.getElementById("modalCloseBtn").addEventListener("click", closeModal);
+document.getElementById("playerModal").addEventListener("click", e => {
+  if (e.target.id === "playerModal") closeModal();
+});
+document.getElementById("modalEditBtn").addEventListener("click", () => {
+  const targetId = currentModalPlayerId;
+  closeModal();
+  requirePin(() => {
+    loadPlayerIntoEditor(targetId);
+    switchTab("editor");
+  });
+});
+document.getElementById("modalDeleteBtn").addEventListener("click", () => {
+  const targetId = currentModalPlayerId;
+  requirePin(() => deletePlayerById(targetId));
+});
+
+/* ---------- CSV EXPORT ---------- */
+document.getElementById("btnExportCsv").addEventListener("click", () => {
+  const headers = ["Rank", "Player", "Player ID", "Power (M)", "Furnace", "Infantry", "Lancer", "Marksman", ...ALL_HEROES, "SVS Status", ...SVS_SLOTS, "Notes"];
+  const csvEsc = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const lines = [headers.map(csvEsc).join(",")];
+  players.forEach(p => {
+    const row = [
+      p.rank, p.name, p.playerId, p.power || "", p.fc, p.tInf, p.tLan, p.tMm,
+      ...ALL_HEROES.map(h => (p.heroes || {})[h] || ""),
+      p.svsStatus,
+      ...SVS_SLOTS.map(s => (p.svsSlots || {})[s] || ""),
+      p.notes
+    ];
+    lines.push(row.map(csvEsc).join(","));
+  });
+  const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "wow_alliance_roster.csv";
+  a.click();
+});
+
+/* ---------- OPTION A: PLAYER SELF-SERVICE PORTAL (ID + PERSONAL PASSCODE) ---------- */
+let selfTargetPlayer = null;
+let selfPendingBindId = "";
+
+function loadPasscodes() {
+  try { return JSON.parse(localStorage.getItem(PASSCODES_STORAGE_KEY) || "{}"); }
+  catch (e) { return {}; }
+}
+
+function savePasscodes(map) {
+  localStorage.setItem(PASSCODES_STORAGE_KEY, JSON.stringify(map));
+}
+
+async function hashPasscode(playerId, pass) {
+  const text = `wow_salt_${playerId}_${pass}`;
+  if (window.crypto && window.crypto.subtle) {
+    const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+    return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
+  }
+  // Fallback simple hash for non-secure contexts
+  let h = 0;
+  for (let i = 0; i < text.length; i++) h = ((h << 5) - h + text.charCodeAt(i)) | 0;
+  return "fb_" + h;
+}
+
+function showSelfStep(stepName) {
+  ["Identify", "Passcode", "Edit"].forEach(s => {
+    document.getElementById(`selfStep${s}`).classList.toggle("hidden", s !== stepName);
+  });
+}
+
+function openSelfPortal() {
+  selfTargetPlayer = null;
+  selfPendingBindId = "";
+  document.getElementById("selfLookupId").value = "";
+  document.getElementById("selfLookupError").textContent = "";
+
+  // Populate unclaimed profiles (those with no Player ID yet)
+  const unclaimed = players
+    .filter(p => !p.playerId)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  document.getElementById("selfClaimSelect").innerHTML =
+    `<option value="">— Select your name to bind your Player ID —</option>` +
+    unclaimed.map(p => `<option value="${p.id}">${esc(p.name)} (${esc(p.rank)})</option>`).join("");
+
+  showSelfStep("Identify");
+  document.getElementById("selfModal").classList.remove("hidden");
+  setTimeout(() => document.getElementById("selfLookupId").focus(), 40);
+}
+
+function closeSelfPortal() {
+  document.getElementById("selfModal").classList.add("hidden");
+  selfTargetPlayer = null;
+  selfPendingBindId = "";
+}
+
+document.getElementById("btnMyProfile").addEventListener("click", openSelfPortal);
+document.getElementById("selfModalClose").addEventListener("click", closeSelfPortal);
+document.getElementById("selfCancel1").addEventListener("click", closeSelfPortal);
+document.getElementById("selfModal").addEventListener("click", e => {
+  if (e.target.id === "selfModal") closeSelfPortal();
+});
+document.getElementById("selfBackToId").addEventListener("click", () => showSelfStep("Identify"));
+
+document.getElementById("selfLookupForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const idInput = document.getElementById("selfLookupId").value.trim();
+  const claimId = document.getElementById("selfClaimSelect").value;
+  const err = document.getElementById("selfLookupError");
+  err.textContent = "";
+
+  let found = null;
+  if (claimId) {
+    if (!idInput || idInput.length < 5) {
+      err.textContent = "Please also enter your in-game Player ID above to bind it to your profile.";
+      return;
+    }
+    const idTaken = players.find(p => p.playerId === idInput);
+    if (idTaken) {
+      err.textContent = `That Player ID is already linked to "${idTaken.name}". Clear the dropdown and continue with your ID.`;
+      return;
+    }
+    found = players.find(p => p.id === Number(claimId));
+    selfPendingBindId = idInput;
+  } else {
+    if (!idInput) {
+      err.textContent = "Please enter your in-game Player ID.";
+      return;
+    }
+    found = players.find(p => String(p.playerId || "").trim() === idInput);
+    if (!found) {
+      err.textContent = "Player ID not found yet. If you're in the alliance without an ID recorded, select your name below to bind your ID.";
+      return;
+    }
+  }
+
+  selfTargetPlayer = found;
+  const passMap = loadPasscodes();
+  const hasPass = !!passMap[String(found.id)];
+
+  document.getElementById("selfPassBanner").innerHTML = `
+    <div>
+      <span class="rank-badge rank-${esc(found.rank)}">${esc(found.rank)}</span>
+      <strong style="margin-left:8px;font-size:15px;">${esc(found.name)}</strong>
+    </div>
+    <span class="muted">ID: ${esc(selfPendingBindId || found.playerId)}</span>
+  `;
+  document.getElementById("selfPass1").value = "";
+  document.getElementById("selfPass2").value = "";
+  document.getElementById("selfPassError").textContent = "";
+
+  if (hasPass) {
+    document.getElementById("selfPassHint").textContent = "Your profile is protected. Enter your personal passcode to edit your stats.";
+    document.getElementById("selfPassLabel1").textContent = "Your Personal Passcode";
+    document.getElementById("selfPassConfirmWrap").classList.add("hidden");
+    document.getElementById("selfPassSubmit").textContent = "🔓 Unlock My Profile";
+  } else {
+    document.getElementById("selfPassHint").textContent = "First time claiming your profile! Set a personal 4+ digit passcode so only you can edit your info.";
+    document.getElementById("selfPassLabel1").textContent = "Create Personal Passcode";
+    document.getElementById("selfPassConfirmWrap").classList.remove("hidden");
+    document.getElementById("selfPassSubmit").textContent = "🔐 Set Passcode & Continue";
+  }
+
+  showSelfStep("Passcode");
+  setTimeout(() => document.getElementById("selfPass1").focus(), 40);
+});
+
+document.getElementById("selfPassForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  if (!selfTargetPlayer) return;
+  const p1 = document.getElementById("selfPass1").value.trim();
+  const p2 = document.getElementById("selfPass2").value.trim();
+  const err = document.getElementById("selfPassError");
+  err.textContent = "";
+
+  const passMap = loadPasscodes();
+  const existingHash = passMap[String(selfTargetPlayer.id)];
+
+  if (existingHash) {
+    const attempt = await hashPasscode(selfTargetPlayer.id, p1);
+    if (attempt !== existingHash) {
+      err.textContent = "Incorrect passcode. If you forgot it, ask an R4/R5 to reset your passcode.";
+      document.getElementById("selfPass1").select();
+      return;
+    }
+  } else {
+    if (p1.length < 4) {
+      err.textContent = "Passcode must be at least 4 digits/characters.";
+      return;
+    }
+    if (p1 !== p2) {
+      err.textContent = "Passcodes do not match.";
+      return;
+    }
+    passMap[String(selfTargetPlayer.id)] = await hashPasscode(selfTargetPlayer.id, p1);
+    savePasscodes(passMap);
+    if (selfPendingBindId) {
+      selfTargetPlayer.playerId = selfPendingBindId;
+      savePlayers();
+      renderAll();
+    }
+  }
+
+  openSelfEditStep(selfTargetPlayer);
+});
+
+function openSelfEditStep(p) {
+  document.getElementById("seSaveMsg").textContent = "";
+  document.getElementById("selfEditBanner").innerHTML = `
+    <div>
+      <span class="rank-badge rank-${esc(p.rank)}">${esc(p.rank)}</span>
+      <strong style="margin-left:8px;font-size:15px;">${esc(p.name)}</strong>
+    </div>
+    <span class="muted">ID: ${esc(p.playerId)} &middot; Personal Edit Mode</span>
+  `;
+
+  document.getElementById("sePower").value = p.power || "";
+  document.getElementById("seFc").value = p.fc || "";
+  document.getElementById("seSvsStatus").value = p.svsStatus || "";
+  document.getElementById("seTInf").value = p.tInf || "";
+  document.getElementById("seTLan").value = p.tLan || "";
+  document.getElementById("seTMm").value = p.tMm || "";
+  document.getElementById("seInfCamp").value = p.infCamp || "";
+  document.getElementById("seLanCamp").value = p.lanCamp || "";
+  document.getElementById("seMmCamp").value = p.mmCamp || "";
+  document.getElementById("seNotes").value = p.notes || "";
+
+  document.getElementById("seHeroesGrid").innerHTML = ALL_HEROES.map(h =>
+    `<label class="check-pill"><input type="checkbox" name="seHero" value="${esc(h)}" ${(p.heroes || {})[h] === "Yes" ? "checked" : ""} /> ${esc(h)}</label>`
+  ).join("");
+
+  document.getElementById("seSvsGrid").innerHTML = SVS_SLOTS.map(s =>
+    `<label class="check-pill"><input type="checkbox" name="seSlot" value="${s}" ${(p.svsSlots || {})[s] === "Yes" ? "checked" : ""} /> ${s} UTC</label>`
+  ).join("");
+
+  showSelfStep("Edit");
+}
+
+document.getElementById("selfEditForm").addEventListener("submit", e => {
+  e.preventDefault();
+  if (!selfTargetPlayer) return;
+  const p = players.find(x => x.id === selfTargetPlayer.id);
+  if (!p) return;
+
+  p.power = parseFloat(document.getElementById("sePower").value) || p.power;
+  p.fc = document.getElementById("seFc").value;
+  p.svsStatus = document.getElementById("seSvsStatus").value;
+  p.tInf = document.getElementById("seTInf").value;
+  p.tLan = document.getElementById("seTLan").value;
+  p.tMm = document.getElementById("seTMm").value;
+  p.infCamp = document.getElementById("seInfCamp").value.trim();
+  p.lanCamp = document.getElementById("seLanCamp").value.trim();
+  p.mmCamp = document.getElementById("seMmCamp").value.trim();
+  p.notes = document.getElementById("seNotes").value.trim();
+
+  p.heroes = p.heroes || {};
+  document.querySelectorAll('input[name="seHero"]').forEach(cb => {
+    p.heroes[cb.value] = cb.checked ? "Yes" : "No";
+  });
+
+  p.svsSlots = p.svsSlots || {};
+  document.querySelectorAll('input[name="seSlot"]').forEach(cb => {
+    p.svsSlots[cb.value] = cb.checked ? "Yes" : "No";
+  });
+
+  savePlayers();
+  renderAll();
+  document.getElementById("seSaveMsg").textContent = "✓ Your profile has been updated!";
+});
+
+document.getElementById("seChangePass").addEventListener("click", async () => {
+  if (!selfTargetPlayer) return;
+  const next = prompt("Enter your new personal passcode (at least 4 digits/characters):");
+  if (!next) return;
+  if (next.trim().length < 4) {
+    alert("Passcode must be at least 4 characters.");
+    return;
+  }
+  const passMap = loadPasscodes();
+  passMap[String(selfTargetPlayer.id)] = await hashPasscode(selfTargetPlayer.id, next.trim());
+  savePasscodes(passMap);
+  document.getElementById("seSaveMsg").textContent = "🔑 Passcode updated!";
+});
+
+/* ---------- INIT ---------- */
+function initDropdowns() {
+  const fHero = document.getElementById("fHero");
+  fHero.innerHTML = `<option value="">Any Hero (MAX)</option>` +
+    ALL_HEROES.map(h => `<option value="${esc(h)}">${esc(h)}</option>`).join("");
+}
+
+function renderAll() {
+  renderOverview();
+  renderRanks();
+  renderRoster();
+  renderHeroes();
+  renderTroops();
+  renderSvs();
+  populateEditorControls();
+}
+
+initDropdowns();
+updateLockUI();
+renderAll();

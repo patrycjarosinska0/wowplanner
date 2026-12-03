@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>[WoW] WorldOfWapyBara — Alliance Command Center</title>
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg" />
+  <link rel="icon" type="image/png" href="assets/favicon.png" />
+  <link rel="apple-touch-icon" href="assets/favicon.png" />
+  <meta property="og:title" content="[WoW] WorldOfWapyBara — Alliance Command Center" />
+  <meta property="og:description" content="Whiteout Survival Alliance Roster, Ranks, MAX Heroes, Troops & SVS Schedule — Rank #2 · 69.8B Power · 99/100 Members" />
+  <meta property="og:image" content="assets/thumbnail.png" />
+  <meta property="og:type" content="website" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="assets/thumbnail.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <img src="assets/logotype.svg" alt="[WoW] WorldOfWapyBara — Alliance Command Center" class="brand-logotype" />
+      </div>
+      <div class="topbar-actions">
+        <button class="btn btn-self" id="btnMyProfile" title="Players: enter your Player ID & personal passcode to update your own stats">👤 Update My Info</button>
+        <button class="btn btn-lock" id="btnPinToggle" title="R4/R5: unlock with admin PIN to edit, delete, or import">🔒 R4/R5 PIN</button>
+        <button class="btn btn-ghost" id="btnExportCsv" title="Export full roster to CSV">⬇ CSV</button>
+        <button class="btn btn-primary" id="btnQuickAdd">+ Add</button>
+      </div>
+    </div>
+    <nav class="tabs" id="mainTabs" role="tablist">
+      <button class="tab active" data-tab="overview">📊 Overview</button>
+      <button class="tab" data-tab="ranks">👑 Ranks</button>
+      <button class="tab" data-tab="roster">📋 Full Roster</button>
+      <button class="tab" data-tab="heroes">⚔️ Heroes</button>
+      <button class="tab" data-tab="troops">🛡️ Troops &amp; Camps</button>
+      <button class="tab" data-tab="svs">🗓️ SVS Schedule</button>
+      <button class="tab" data-tab="import">📸 Import Screenshots</button>
+      <button class="tab" data-tab="editor">✏️ Add / Edit</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <!-- TAB 1: OVERVIEW -->
+    <section class="tab-panel active" id="tab-overview">
+      <div class="kpi-grid" id="overviewKpis"></div>
+
+      <h2 class="section-title">Alliance Ranks</h2>
+      <div class="rank-summary-grid" id="overviewRankCards"></div>
+
+      <div class="two-col">
+        <div class="panel">
+          <div class="panel-head">
+            <h3>Top-Skill Hero Coverage</h3>
+            <span class="muted">MAX Skills reported</span>
+          </div>
+          <div class="bar-list" id="overviewHeroBars"></div>
+        </div>
+        <div class="panel">
+          <div class="panel-head">
+            <h3>Furnace Level Distribution</h3>
+            <span class="muted">Active alliance</span>
+          </div>
+          <div class="bar-list" id="overviewFcBars"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: RANKS -->
+    <section class="tab-panel" id="tab-ranks">
+      <div class="toolbar">
+        <div class="pill-group" id="rankFilterPills">
+          <button class="pill active" data-rank="ALL">All Ranks</button>
+          <button class="pill" data-rank="R5">R5 · Leader</button>
+          <button class="pill" data-rank="R4">R4 · Da Bosses</button>
+          <button class="pill" data-rank="R3">R3 · Da Grunts</button>
+          <button class="pill" data-rank="R2">R2 · Da Fodder</button>
+          <button class="pill" data-rank="R1">R1 · Da Forgot</button>
+          <button class="pill" data-rank="Sheet">Sheet Only</button>
+        </div>
+        <input type="search" class="input" id="rankSearch" placeholder="Search player in ranks..." />
+      </div>
+      <div id="ranksContainer"></div>
+    </section>
+
+    <!-- TAB 3: FULL ROSTER -->
+    <section class="tab-panel" id="tab-roster">
+      <div class="filter-bar">
+        <input type="search" class="input" id="rosterSearch" placeholder="Search name or Player ID..." />
+        <select class="select" id="fRank">
+          <option value="">All Ranks</option>
+          <option value="R5">R5 (Leader)</option>
+          <option value="R4">R4 (Da Bosses)</option>
+          <option value="R3">R3 (Da Grunts)</option>
+          <option value="R2">R2 (Da Fodder)</option>
+          <option value="R1">R1 (Da Forgot)</option>
+          <option value="Sheet">Sheet Only</option>
+        </select>
+        <select class="select" id="fFc">
+          <option value="">All Furnaces</option>
+          <option value="FC10">FC10</option>
+          <option value="FC9">FC9</option>
+          <option value="FC8">FC8</option>
+          <option value="FC7">FC7</option>
+          <option value="FC6">FC6</option>
+          <option value="FC5">FC5</option>
+        </select>
+        <select class="select" id="fTroop">
+          <option value="">Any Troop Tier</option>
+          <option value="T12">Has any T12</option>
+          <option value="T11">Has any T11+</option>
+        </select>
+        <select class="select" id="fHero">
+          <option value="">Any Hero (MAX)</option>
+        </select>
+        <select class="select" id="fSvs">
+          <option value="">Any SVS Status</option>
+          <option value="Available">Available</option>
+          <option value="Not Available">Not Available</option>
+        </select>
+        <select class="select" id="fSort">
+          <option value="power-desc">Sort: Power ↓</option>
+          <option value="rank-asc">Sort: Rank (R5→R1)</option>
+          <option value="fc-desc">Sort: Furnace ↓</option>
+          <option value="heroes-desc">Sort: MAX Heroes ↓</option>
+          <option value="name-asc">Sort: Name A–Z</option>
+        </select>
+      </div>
+      <div class="result-meta" id="rosterMeta"></div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Rank</th>
+              <th>Player</th>
+              <th>Power</th>
+              <th>FC</th>
+              <th>Troops (Inf / Lan / MM)</th>
+              <th>Voted Heroes (7)</th>
+              <th>SVS</th>
+            </tr>
+          </thead>
+          <tbody id="rosterTbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- TAB 4: HEROES -->
+    <section class="tab-panel" id="tab-heroes">
+      <div class="toolbar">
+        <div class="pill-group" id="heroViewToggle">
+          <button class="pill active" data-hview="by-hero">By Hero Cards</button>
+          <button class="pill" data-hview="matrix">Player × Hero Matrix</button>
+        </div>
+        <select class="select" id="heroRankFilter">
+          <option value="">All Ranks</option>
+          <option value="R5">R5</option>
+          <option value="R4">R4 · Da Bosses</option>
+          <option value="R3">R3 · Da Grunts</option>
+          <option value="R2">R2 · Da Fodder</option>
+          <option value="R1">R1 · Da Forgot</option>
+        </select>
+        <input type="search" class="input" id="heroSearch" placeholder="Filter players..." />
+      </div>
+      <div class="pill-group hero-chips" id="heroSelectorChips"></div>
+      <div id="heroesContent"></div>
+    </section>
+
+    <!-- TAB 5: TROOPS & CAMPS -->
+    <section class="tab-panel" id="tab-troops">
+      <div class="kpi-grid" id="troopsKpis"></div>
+      <div class="toolbar">
+        <div class="pill-group" id="troopQuickFilters">
+          <button class="pill active" data-tfilter="ALL">All Players</button>
+          <button class="pill" data-tfilter="ANY_T12">Any T12</button>
+          <button class="pill" data-tfilter="T12_INF">T12 Infantry</button>
+          <button class="pill" data-tfilter="T12_LAN">T12 Lancer</button>
+          <button class="pill" data-tfilter="T12_MM">T12 Marksman</button>
+          <button class="pill" data-tfilter="ALL_T11">Has T11+</button>
+        </div>
+        <input type="search" class="input" id="troopSearch" placeholder="Search player..." />
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Rank</th>
+              <th>Player</th>
+              <th>Power</th>
+              <th>Furnace</th>
+              <th>Infantry Camp</th>
+              <th>Lancer Camp</th>
+              <th>Marksman Camp</th>
+              <th>Infantry Tier</th>
+              <th>Lancer Tier</th>
+              <th>Marksman Tier</th>
+            </tr>
+          </thead>
+          <tbody id="troopsTbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- TAB 6: SVS SCHEDULE -->
+    <section class="tab-panel" id="tab-svs">
+      <div class="svs-slot-grid" id="svsSlotCards"></div>
+      <div class="panel">
+        <div class="panel-head">
+          <h3 id="svsSelectedTitle">Available Players — All SVS Slots</h3>
+          <span class="muted" id="svsSelectedMeta"></span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Rank</th>
+                <th>Player</th>
+                <th>Power</th>
+                <th>FC</th>
+                <th>Troops</th>
+                <th>12–13</th>
+                <th>13–14</th>
+                <th>14–15</th>
+                <th>15–16</th>
+                <th>16–17</th>
+                <th>Top Heroes</th>
+                <th>Notes</th>
+              </tr>
+            </thead>
+            <tbody id="svsTbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 7: IMPORT SCREENSHOTS -->
+    <section class="tab-panel" id="tab-import">
+      <div id="importLockBanner" class="lock-wall hidden">
+        <div class="lock-icon">🔒</div>
+        <h3>PIN Required to Import Screenshots</h3>
+        <p class="muted">Enter the R4/R5 PIN code to analyze screenshots and update alliance data.</p>
+        <button class="btn btn-primary" data-trigger-pin>🔓 Enter PIN to Unlock</button>
+      </div>
+
+      <div id="importWorkspace">
+        <div class="panel">
+          <div class="panel-head">
+            <h3>📸 Screenshot Analyzer &amp; Auto-Updater</h3>
+            <span class="muted">Upload Alliance Members, Rank Lists, or Alliance Hero Poll screenshots</span>
+          </div>
+
+          <div class="import-controls">
+            <label>Screenshot Type
+              <select class="select" id="impType">
+                <option value="auto">Auto-Detect (Roster, Poll, or Troops)</option>
+                <option value="roster">Alliance Members / Ranks</option>
+                <option value="poll">Alliance Poll (Hero Votes)</option>
+                <option value="troops">Troops Level (T11 / T12 / Poll)</option>
+              </select>
+            </label>
+            <label>If Hero Poll — Assign Hero (optional)
+              <select class="select" id="impHeroOverride">
+                <option value="">Auto from Option 1–7</option>
+                <option value="Renee">Renee</option>
+                <option value="Mia">Mia</option>
+                <option value="Hendrick">Hendrick</option>
+                <option value="Gatot">Gatot</option>
+                <option value="Norah">Norah</option>
+                <option value="Reina">Reina</option>
+                <option value="Patrick">Patrick</option>
+                <option value="Blanchette">Blanchette</option>
+                <option value="Gordon">Gordon</option>
+                <option value="Edith">Edith</option>
+                <option value="Ahmose">Ahmose</option>
+                <option value="Bradley">Bradley</option>
+                <option value="Philly">Philly</option>
+              </select>
+            </label>
+            <label>If Troops Screenshot — Assign Tier (optional)
+              <select class="select" id="impTroopOverride">
+                <option value="">Auto-detect from screenshot</option>
+                <option value="ALL_T12">All T12 (Inf + Lan + MM)</option>
+                <option value="ALL_T11">All T11 (Inf + Lan + MM)</option>
+                <option value="INF_T12">Infantry T12</option>
+                <option value="INF_T11">Infantry T11</option>
+                <option value="LAN_T12">Lancer T12</option>
+                <option value="LAN_T11">Lancer T11</option>
+                <option value="MM_T12">Marksman T12</option>
+                <option value="MM_T11">Marksman T11</option>
+              </select>
+            </label>
+            <label>Analysis Engine
+              <select class="select" id="impEngine">
+                <option value="ocr">Built-in Browser OCR (Free, No Key)</option>
+                <option value="gemini">Gemini Vision AI (Highest Accuracy)</option>
+              </select>
+            </label>
+            <label id="geminiKeyWrap" class="hidden">Gemini API Key (saved locally)
+              <input type="password" class="input" id="impGeminiKey" placeholder="AIza..." />
+            </label>
+          </div>
+
+          <div class="dropzone" id="dropzone">
+            <input type="file" id="fileInput" accept="image/*" multiple hidden />
+            <div class="dropzone-icon">🖼️</div>
+            <div class="dropzone-title">Drag &amp; drop Whiteout Survival screenshots here</div>
+            <div class="muted">or click to browse multiple JPG / PNG screenshots</div>
+          </div>
+
+          <div class="thumb-grid" id="thumbGrid"></div>
+
+          <div class="import-actions">
+            <button class="btn btn-primary" id="btnAnalyzeShots" disabled>🔍 Analyze Screenshots</button>
+            <button class="btn btn-ghost" id="btnClearShots">Clear Files</button>
+            <span class="muted" id="impStatus"></span>
+          </div>
+        </div>
+
+        <div class="panel hidden" id="impPreviewPanel">
+          <div class="panel-head">
+            <div>
+              <h3>Review Extracted Changes</h3>
+              <div class="muted" id="impPreviewSummary"></div>
+            </div>
+            <button class="btn btn-primary" id="btnApplyImport">✅ Apply Selected to All Tabs</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th class="c">Apply</th>
+                  <th>Action</th>
+                  <th>Player Name</th>
+                  <th>Rank</th>
+                  <th>Power (M)</th>
+                  <th>Furnace</th>
+                  <th>Infantry</th>
+                  <th>Lancer</th>
+                  <th>Marksman</th>
+                  <th>Hero Vote (+MAX)</th>
+                  <th>Matched Existing</th>
+                </tr>
+              </thead>
+              <tbody id="impPreviewTbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 8: ADD / EDIT PLAYER -->
+    <section class="tab-panel" id="tab-editor">
+      <div id="editorLockBanner" class="lock-wall hidden">
+        <div class="lock-icon">🔒</div>
+        <h3>PIN Required to Edit Alliance Data</h3>
+        <p class="muted">Enter the R4/R5 PIN code to add, edit, or delete players.</p>
+        <button class="btn btn-primary" data-trigger-pin>🔓 Enter PIN to Unlock</button>
+      </div>
+
+      <div id="editorWorkspace">
+        <div class="panel editor-panel">
+          <div class="panel-head">
+            <h3 id="editorHeading">Add or Update Alliance Member</h3>
+            <div class="editor-head-actions">
+              <select class="select" id="editorSelectExisting">
+                <option value="">+ Create New Player</option>
+              </select>
+              <button class="btn btn-ghost hidden" id="btnResetPlayerPasscode" title="Clear this player's personal passcode so they can set a new one">🔓 Reset Passcode</button>
+              <button class="btn btn-danger hidden" id="btnDeletePlayer">🗑️ Delete Player</button>
+              <button class="btn btn-ghost" id="btnChangePin">🔑 Change PIN</button>
+              <button class="btn btn-ghost" id="btnResetData" title="Restore original imported data">↺ Reset Data</button>
+            </div>
+          </div>
+          <form id="playerForm" class="form-grid">
+            <input type="hidden" id="edId" />
+            <label>Player Name *<input required class="input" id="edName" /></label>
+            <label>Player ID<input class="input" id="edPlayerId" placeholder="e.g. 250739843" /></label>
+            <label>Alliance Rank
+              <select class="select" id="edRank">
+                <option value="R5">R5 · Leader</option>
+                <option value="R4">R4 · Da Bosses</option>
+                <option value="R3" selected>R3 · Da Grunts</option>
+                <option value="R2">R2 · Da Fodder</option>
+                <option value="R1">R1 · Da Forgot</option>
+                <option value="Sheet">Sheet Only</option>
+              </select>
+            </label>
+            <label>Power (in Millions)<input type="number" step="0.1" class="input" id="edPower" placeholder="e.g. 950.5" /></label>
+            <label>Furnace Level
+              <select class="select" id="edFc">
+                <option value="">—</option>
+                <option value="FC10">FC10</option>
+                <option value="FC9">FC9</option>
+                <option value="FC8">FC8</option>
+                <option value="FC7">FC7</option>
+                <option value="FC6">FC6</option>
+                <option value="FC5">FC5</option>
+              </select>
+            </label>
+            <label>SVS Availability
+              <select class="select" id="edSvsStatus">
+                <option value="">Unknown</option>
+                <option value="Available">Available</option>
+                <option value="Not Available">Not Available</option>
+              </select>
+            </label>
+            <label>Infantry Tier
+              <select class="select" id="edTInf">
+                <option value="">—</option><option value="T12">T12</option><option value="T11">T11</option><option value="None">None</option>
+              </select>
+            </label>
+            <label>Lancer Tier
+              <select class="select" id="edTLan">
+                <option value="">—</option><option value="T12">T12</option><option value="T11">T11</option><option value="None">None</option>
+              </select>
+            </label>
+            <label>Marksman Tier
+              <select class="select" id="edTMm">
+                <option value="">—</option><option value="T12">T12</option><option value="T11">T11</option><option value="None">None</option>
+              </select>
+            </label>
+            <label>Infantry Camp<input class="input" id="edInfCamp" placeholder="FC10 Infantry" /></label>
+            <label>Lancer Camp<input class="input" id="edLanCamp" placeholder="FC10 Lancer" /></label>
+            <label>Marksman Camp<input class="input" id="edMmCamp" placeholder="FC10 Marksman" /></label>
+
+            <div class="form-full">
+              <div class="field-label">MAX Skill Heroes (check all maxed)</div>
+              <div class="check-grid" id="edHeroesGrid"></div>
+            </div>
+
+            <div class="form-full">
+              <div class="field-label">SVS Available UTC Hours</div>
+              <div class="check-grid" id="edSvsGrid"></div>
+            </div>
+
+            <label class="form-full">Notes<input class="input" id="edNotes" placeholder="Optional availability or rally notes..." /></label>
+
+            <div class="form-full form-actions">
+              <button type="submit" class="btn btn-primary">💾 Save Player</button>
+              <span class="save-msg" id="editorSaveMsg"></span>
+            </div>
+          </form>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- PLAYER DETAIL MODAL -->
+  <div class="modal-backdrop hidden" id="playerModal">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalName">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title-row">
+            <span id="modalRankBadge" class="rank-badge"></span>
+            <h2 id="modalName"></h2>
+          </div>
+          <div class="muted" id="modalSub"></div>
+        </div>
+        <button class="icon-btn" id="modalClose">✕</button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+      <div class="modal-foot">
+        <button class="btn btn-danger" id="modalDeleteBtn">🗑️ Delete</button>
+        <div style="flex:1"></div>
+        <button class="btn btn-primary" id="modalEditBtn">✏️ Edit Player</button>
+        <button class="btn btn-ghost" id="modalCloseBtn">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PLAYER SELF-SERVICE MODAL (OPTION A: PLAYER ID + PERSONAL PASSCODE) -->
+  <div class="modal-backdrop hidden" id="selfModal">
+    <div class="modal self-modal" role="dialog" aria-modal="true" aria-labelledby="selfModalTitle">
+      <div class="modal-head">
+        <div>
+          <h2 id="selfModalTitle" style="margin:0;font-size:18px;">👤 Player Self-Service Portal</h2>
+          <div class="muted" id="selfModalSub">Update only your own profile — protected by your personal passcode</div>
+        </div>
+        <button class="icon-btn" id="selfModalClose">✕</button>
+      </div>
+
+      <!-- STEP 1: IDENTIFY -->
+      <div class="modal-body" id="selfStepIdentify">
+        <form id="selfLookupForm" class="self-stack">
+          <label class="self-label">Enter Your In-Game Player ID
+            <input class="input" id="selfLookupId" placeholder="e.g. 250739843" autocomplete="off" />
+          </label>
+          <div class="self-divider"><span>OR if your ID isn't in the roster yet</span></div>
+          <label class="self-label">Claim an unclaimed profile (no ID recorded yet)
+            <select class="select" id="selfClaimSelect">
+              <option value="">— Select your name to bind your Player ID —</option>
+            </select>
+          </label>
+          <div class="pin-error" id="selfLookupError"></div>
+          <div class="form-actions" style="justify-content:flex-end;">
+            <button type="button" class="btn btn-ghost" id="selfCancel1">Cancel</button>
+            <button type="submit" class="btn btn-primary">Continue →</button>
+          </div>
+        </form>
+      </div>
+
+      <!-- STEP 2: PASSCODE (CREATE OR VERIFY) -->
+      <div class="modal-body hidden" id="selfStepPasscode">
+        <div class="self-player-banner" id="selfPassBanner"></div>
+        <form id="selfPassForm" class="self-stack">
+          <div class="muted" id="selfPassHint"></div>
+          <label class="self-label"><span id="selfPassLabel1">Personal Passcode</span>
+            <input type="password" inputmode="numeric" maxlength="16" class="input pin-input" id="selfPass1" placeholder="4+ digits" autocomplete="off" />
+          </label>
+          <label class="self-label hidden" id="selfPassConfirmWrap">Confirm Passcode
+            <input type="password" inputmode="numeric" maxlength="16" class="input pin-input" id="selfPass2" placeholder="Re-enter passcode" autocomplete="off" />
+          </label>
+          <div class="pin-error" id="selfPassError"></div>
+          <div class="form-actions" style="justify-content:space-between;">
+            <button type="button" class="btn btn-ghost" id="selfBackToId">← Back</button>
+            <button type="submit" class="btn btn-primary" id="selfPassSubmit">🔓 Continue</button>
+          </div>
+        </form>
+      </div>
+
+      <!-- STEP 3: EDIT OWN PROFILE -->
+      <div class="modal-body hidden" id="selfStepEdit">
+        <div class="self-player-banner" id="selfEditBanner"></div>
+        <form id="selfEditForm" class="form-grid">
+          <label>Power (in Millions)<input type="number" step="0.1" class="input" id="sePower" /></label>
+          <label>Furnace Level
+            <select class="select" id="seFc">
+              <option value="">—</option><option value="FC10">FC10</option><option value="FC9">FC9</option><option value="FC8">FC8</option><option value="FC7">FC7</option><option value="FC6">FC6</option><option value="FC5">FC5</option>
+            </select>
+          </label>
+          <label>SVS Availability
+            <select class="select" id="seSvsStatus">
+              <option value="">Unknown</option><option value="Available">Available</option><option value="Not Available">Not Available</option>
+            </select>
+          </label>
+          <label>Infantry Tier
+            <select class="select" id="seTInf"><option value="">—</option><option value="T12">T12</option><option value="T11">T11</option><option value="None">None</option></select>
+          </label>
+          <label>Lancer Tier
+            <select class="select" id="seTLan"><option value="">—</option><option value="T12">T12</option><option value="T11">T11</option><option value="None">None</option></select>
+          </label>
+          <label>Marksman Tier
+            <select class="select" id="seTMm"><option value="">—</option><option value="T12">T12</option><option value="T11">T11</option><option value="None">None</option></select>
+          </label>
+          <label>Infantry Camp<input class="input" id="seInfCamp" placeholder="FC10 Infantry" /></label>
+          <label>Lancer Camp<input class="input" id="seLanCamp" placeholder="FC10 Lancer" /></label>
+          <label>Marksman Camp<input class="input" id="seMmCamp" placeholder="FC10 Marksman" /></label>
+
+          <div class="form-full">
+            <div class="field-label">My MAX Skill Heroes</div>
+            <div class="check-grid" id="seHeroesGrid"></div>
+          </div>
+
+          <div class="form-full">
+            <div class="field-label">My SVS Available UTC Hours</div>
+            <div class="check-grid" id="seSvsGrid"></div>
+          </div>
+
+          <label class="form-full">Notes<input class="input" id="seNotes" placeholder="Availability or rally notes..." /></label>
+
+          <div class="form-full form-actions" style="justify-content:space-between;">
+            <button type="button" class="btn btn-ghost" id="seChangePass">🔑 Change My Passcode</button>
+            <div style="display:flex;align-items:center;gap:10px;">
+              <span class="save-msg" id="seSaveMsg"></span>
+              <button type="submit" class="btn btn-primary">💾 Save My Profile</button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- PIN CODE MODAL -->
+  <div class="modal-backdrop hidden" id="pinModal">
+    <div class="modal pin-modal" role="dialog" aria-modal="true" aria-labelledby="pinModalTitle">
+      <div class="modal-head">
+        <h2 id="pinModalTitle" style="margin:0;font-size:17px;">🔒 Enter Editor PIN</h2>
+        <button class="icon-btn" id="pinModalClose">✕</button>
+      </div>
+      <form id="pinForm" class="modal-body">
+        <div class="muted" id="pinModalHint">Editing, deleting, and importing screenshots require the R4/R5 PIN code.</div>
+        <input type="password" inputmode="numeric" maxlength="12" class="input pin-input" id="pinInput" placeholder="Enter PIN..." autocomplete="off" />
+        <div class="pin-error" id="pinError"></div>
+        <div class="form-actions" style="justify-content:flex-end;">
+          <button type="button" class="btn btn-ghost" id="pinCancelBtn">Cancel</button>
+          <button type="submit" class="btn btn-primary">🔓 Unlock</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
