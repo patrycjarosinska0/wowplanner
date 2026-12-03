@@ -1,7 +1,11 @@
 {
   "name": "wowplanner",
+  "main": "src/worker.js",
   "compatibility_date": "2026-12-03",
-  "pages_build_output_dir": ".",
+  "assets": {
+    "directory": ".",
+    "binding": "ASSETS"
+  },
   "d1_databases": [
     {
       "binding": "DB",

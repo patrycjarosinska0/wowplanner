@@ -1,0 +1,183 @@
+async function sha256(text) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "Content-Type": "application/json; charset=utf-8" }
+  });
+}
+
+async function verifyAdminPin(db, pin) {
+  if (!pin) return false;
+  const row = await db.prepare("SELECT value FROM settings WHERE key = 'admin_pin_hash'").first();
+  const expected = row ? row.value : await sha256("wow_admin_pin_2026");
+  const actual = await sha256(`wow_admin_pin_${pin}`);
+  return actual === expected;
+}
+
+async function handleApi(request, env, route) {
+  const db = env.DB;
+  if (!db) return json({ error: "D1 database binding DB is not configured" }, 500);
+  const method = request.method.toUpperCase();
+
+  try {
+    if (method === "GET" && route === "players") {
+      const pRows = await db.prepare("SELECT data FROM players ORDER BY id ASC").all();
+      const cRows = await db.prepare("SELECT player_id FROM passcodes").all();
+      const players = (pRows.results || []).map(r => JSON.parse(r.data));
+      const claimedIds = (cRows.results || []).map(r => r.player_id);
+      return json({ players, claimedIds });
+    }
+
+    if (method === "POST" && route === "pin/verify") {
+      const { pin } = await request.json();
+      const ok = await verifyAdminPin(db, String(pin || "").trim());
+      return json({ ok }, ok ? 200 : 403);
+    }
+
+    if (method === "POST" && route === "pin/change") {
+      const { currentPin, newPin } = await request.json();
+      if (!(await verifyAdminPin(db, String(currentPin || "").trim()))) {
+        return json({ error: "Invalid current PIN" }, 403);
+      }
+      const cleanNew = String(newPin || "").trim();
+      if (cleanNew.length < 4) return json({ error: "PIN must be at least 4 characters" }, 400);
+      const hash = await sha256(`wow_admin_pin_${cleanNew}`);
+      await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('admin_pin_hash', ?)").bind(hash).run();
+      return json({ ok: true });
+    }
+
+    if (route.startsWith("admin/")) {
+      const pin = request.headers.get("X-Admin-Pin") || "";
+      if (!(await verifyAdminPin(db, pin.trim()))) {
+        return json({ error: "Invalid R4/R5 PIN" }, 403);
+      }
+
+      if (method === "POST" && route === "admin/player") {
+        const player = await request.json();
+        if (!player || !player.name) return json({ error: "Missing player name" }, 400);
+        if (!player.id) {
+          const maxRow = await db.prepare("SELECT COALESCE(MAX(id), 0) AS m FROM players").first();
+          player.id = (maxRow?.m || 0) + 1;
+        }
+        await db.prepare("INSERT OR REPLACE INTO players (id, data, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)")
+          .bind(Number(player.id), JSON.stringify(player)).run();
+        return json({ ok: true, player });
+      }
+
+      if (method === "POST" && route === "admin/bulk") {
+        const { players: list } = await request.json();
+        if (!Array.isArray(list)) return json({ error: "Expected players array" }, 400);
+        const stmts = list.map(p =>
+          db.prepare("INSERT OR REPLACE INTO players (id, data, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)")
+            .bind(Number(p.id), JSON.stringify(p))
+        );
+        if (stmts.length) await db.batch(stmts);
+        return json({ ok: true, count: stmts.length });
+      }
+
+      if (method === "DELETE" && route.startsWith("admin/player/")) {
+        const id = Number(route.split("/")[2]);
+        await db.prepare("DELETE FROM players WHERE id = ?").bind(id).run();
+        await db.prepare("DELETE FROM passcodes WHERE player_id = ?").bind(id).run();
+        return json({ ok: true });
+      }
+
+      if (method === "POST" && route.startsWith("admin/reset-passcode/")) {
+        const id = Number(route.split("/")[2]);
+        await db.prepare("DELETE FROM passcodes WHERE player_id = ?").bind(id).run();
+        return json({ ok: true });
+      }
+    }
+
+    if (method === "POST" && route === "self/claim") {
+      const { playerIdNum, bindGameId, passcode } = await request.json();
+      const id = Number(playerIdNum);
+      const pass = String(passcode || "").trim();
+      if (!id || pass.length < 4) return json({ error: "Passcode must be at least 4 characters" }, 400);
+
+      const existingPass = await db.prepare("SELECT player_id FROM passcodes WHERE player_id = ?").bind(id).first();
+      if (existingPass) return json({ error: "This profile already has a passcode set" }, 409);
+
+      const pRow = await db.prepare("SELECT data FROM players WHERE id = ?").bind(id).first();
+      if (!pRow) return json({ error: "Player not found" }, 404);
+      const player = JSON.parse(pRow.data);
+
+      if (bindGameId && !player.playerId) {
+        player.playerId = String(bindGameId).trim();
+        await db.prepare("UPDATE players SET data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
+          .bind(JSON.stringify(player), id).run();
+      }
+
+      const hash = await sha256(`wow_salt_${id}_${pass}`);
+      await db.prepare("INSERT INTO passcodes (player_id, hash, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)")
+        .bind(id, hash).run();
+      return json({ ok: true, player });
+    }
+
+    if (method === "POST" && route === "self/verify") {
+      const { playerIdNum, passcode } = await request.json();
+      const id = Number(playerIdNum);
+      const row = await db.prepare("SELECT hash FROM passcodes WHERE player_id = ?").bind(id).first();
+      if (!row) return json({ error: "No passcode set for this profile" }, 404);
+      const attempt = await sha256(`wow_salt_${id}_${String(passcode || "").trim()}`);
+      if (attempt !== row.hash) return json({ ok: false, error: "Incorrect passcode" }, 403);
+      return json({ ok: true });
+    }
+
+    if (method === "POST" && route === "self/update") {
+      const { playerIdNum, passcode, updates } = await request.json();
+      const id = Number(playerIdNum);
+      const row = await db.prepare("SELECT hash FROM passcodes WHERE player_id = ?").bind(id).first();
+      if (!row) return json({ error: "Profile not claimed" }, 403);
+      const attempt = await sha256(`wow_salt_${id}_${String(passcode || "").trim()}`);
+      if (attempt !== row.hash) return json({ error: "Incorrect passcode" }, 403);
+
+      const pRow = await db.prepare("SELECT data FROM players WHERE id = ?").bind(id).first();
+      if (!pRow) return json({ error: "Player not found" }, 404);
+      const player = JSON.parse(pRow.data);
+
+      const allowed = ["power", "fc", "svsStatus", "tInf", "tLan", "tMm", "infCamp", "lanCamp", "mmCamp", "heroes", "svsSlots", "notes"];
+      for (const k of allowed) {
+        if (updates && updates[k] !== undefined) player[k] = updates[k];
+      }
+
+      await db.prepare("UPDATE players SET data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
+        .bind(JSON.stringify(player), id).run();
+      return json({ ok: true, player });
+    }
+
+    if (method === "POST" && route === "self/change-passcode") {
+      const { playerIdNum, currentPasscode, newPasscode } = await request.json();
+      const id = Number(playerIdNum);
+      const row = await db.prepare("SELECT hash FROM passcodes WHERE player_id = ?").bind(id).first();
+      if (!row) return json({ error: "Profile not claimed" }, 403);
+      const attempt = await sha256(`wow_salt_${id}_${String(currentPasscode || "").trim()}`);
+      if (attempt !== row.hash) return json({ error: "Incorrect current passcode" }, 403);
+      const cleanNew = String(newPasscode || "").trim();
+      if (cleanNew.length < 4) return json({ error: "Passcode must be at least 4 characters" }, 400);
+      const newHash = await sha256(`wow_salt_${id}_${cleanNew}`);
+      await db.prepare("UPDATE passcodes SET hash = ?, updated_at = CURRENT_TIMESTAMP WHERE player_id = ?")
+        .bind(newHash, id).run();
+      return json({ ok: true });
+    }
+
+    return json({ error: "Not found" }, 404);
+  } catch (err) {
+    return json({ error: err.message || "Server error" }, 500);
+  }
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname.startsWith("/api/")) {
+      const route = url.pathname.slice(5).replace(/\/+$/, "");
+      return handleApi(request, env, route);
+    }
+    return env.ASSETS.fetch(request);
+  }
+};
