@@ -47,7 +47,11 @@ async function apiFetch(path, opts = {}) {
   return data;
 }
 
-async function syncFromLiveApi() {
+let lastLiveSync = 0;
+
+async function syncFromLiveApi(force = false) {
+  const now = Date.now();
+  if (!force && lastLiveSync && now - lastLiveSync < 15000) return useLiveApi;
   try {
     const resp = await fetch("/api/players", { cache: "no-store" });
     if (!resp.ok) return false;
@@ -56,6 +60,7 @@ async function syncFromLiveApi() {
     const data = await resp.json();
     if (Array.isArray(data.players)) {
       useLiveApi = true;
+      lastLiveSync = Date.now();
       players = data.players;
       liveClaimedIds = new Set((data.claimedIds || []).map(Number));
       renderAll();
@@ -246,6 +251,7 @@ function switchTab(tabName) {
   window.scrollTo({ top: 0, behavior: "instant" });
   updateLockUI();
   renderAll();
+  syncFromLiveApi(false);
 }
 
 document.getElementById("mainTabs").addEventListener("click", e => {
