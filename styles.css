@@ -574,3 +574,225 @@ body {
 .detail-box { background: var(--bg-elev); border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
 .detail-box .k { font-size: 11px; color: var(--muted); text-transform: uppercase; }
 .detail-box .v { font-size: 14px; font-weight: 700; margin-top: 2px; }
+
+/* Smooth scrollbar hiding for touch tab strip */
+.tabs {
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.tabs::-webkit-scrollbar { display: none; }
+
+/* ---------- MOBILE OPTIMIZATION (PHONES <= 720px) ---------- */
+@media (max-width: 720px) {
+  .topbar-inner {
+    padding: 10px 12px 8px;
+    gap: 8px;
+  }
+  .brand-logotype {
+    height: 36px;
+  }
+  .topbar-actions {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1.35fr 1fr auto auto;
+    gap: 6px;
+  }
+  .topbar-actions .btn {
+    padding: 8px 8px;
+    font-size: 12px;
+    text-align: center;
+    white-space: nowrap;
+  }
+
+  .tabs {
+    padding: 0 8px;
+    gap: 2px;
+  }
+  .tab {
+    padding: 10px 11px;
+    font-size: 12.5px;
+  }
+
+  .container {
+    padding: 12px 10px 28px;
+  }
+
+  /* Compact 2-col grids on phones */
+  .kpi-grid,
+  .rank-summary-grid,
+  .svs-slot-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+  }
+  .kpi { padding: 11px 12px; }
+  .kpi-val { font-size: 21px; }
+  .kpi-label { font-size: 10.5px; }
+  .kpi-sub { font-size: 11px; }
+  .rank-card { padding: 11px 12px; }
+  .svs-card { padding: 10px 12px; }
+  .svs-count { font-size: 20px; }
+
+  .panel, .rank-section {
+    padding: 12px;
+    margin-bottom: 12px;
+  }
+  .bar-row {
+    grid-template-columns: 108px 1fr 34px;
+    gap: 8px;
+    font-size: 12px;
+  }
+
+  /* Prevent iOS Safari zoom on focus & make controls thumb-friendly */
+  .input, .select {
+    font-size: 16px;
+    min-height: 42px;
+  }
+  .input[type="search"] {
+    min-width: 0;
+    max-width: none;
+    width: 100%;
+  }
+
+  .roster-search-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .roster-search-row .btn {
+    width: 100%;
+    min-height: 40px;
+  }
+  .filter-bar {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .filter-bar .select {
+    width: 100%;
+    font-size: 14px;
+    padding: 8px;
+  }
+
+  .toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .pill-group {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .pill-group::-webkit-scrollbar { display: none; }
+  .pill {
+    flex: 0 0 auto;
+    padding: 7px 12px;
+  }
+  .hero-chips {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+
+  .player-cards-grid {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  /* Transform Full Roster, Troops & Camps, and SVS tables into native mobile cards */
+  #tab-roster .table-wrap,
+  #tab-troops .table-wrap,
+  #tab-svs .table-wrap {
+    border: none;
+    background: transparent;
+    overflow: visible;
+  }
+  #tab-roster .data-table thead,
+  #tab-troops .data-table thead,
+  #tab-svs .data-table thead {
+    display: none;
+  }
+  #tab-roster .data-table,
+  #tab-roster .data-table tbody,
+  #tab-troops .data-table,
+  #tab-troops .data-table tbody,
+  #tab-svs .data-table,
+  #tab-svs .data-table tbody {
+    display: block;
+    width: 100%;
+  }
+  #tab-roster .data-table tr,
+  #tab-troops .data-table tr,
+  #tab-svs .data-table tr {
+    display: block;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+  }
+  #tab-roster .data-table td,
+  #tab-troops .data-table td,
+  #tab-svs .data-table td {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding: 5px 0;
+    border-bottom: 1px solid rgba(34, 53, 87, 0.45);
+    text-align: right;
+    flex-wrap: wrap;
+  }
+  #tab-roster .data-table td:last-child,
+  #tab-troops .data-table td:last-child,
+  #tab-svs .data-table td:last-child {
+    border-bottom: none;
+  }
+  #tab-roster .data-table td::before,
+  #tab-troops .data-table td::before,
+  #tab-svs .data-table td::before {
+    content: attr(data-label);
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+    text-align: left;
+  }
+  #tab-roster .data-table td.col-idx {
+    display: none;
+  }
+  #tab-roster .data-table td.col-player,
+  #tab-troops .data-table td.col-player,
+  #tab-svs .data-table td.col-player {
+    font-size: 15px;
+  }
+
+  /* Bottom-sheet friendly modals on phones */
+  .modal-backdrop {
+    padding: 0;
+    align-items: flex-end;
+  }
+  .modal {
+    max-width: 100%;
+    max-height: 92vh;
+    border-radius: 16px 16px 0 0;
+    border-bottom: none;
+    padding-bottom: env(safe-area-inset-bottom, 12px);
+  }
+  .modal-head, .modal-foot, .modal-body {
+    padding: 14px 16px;
+  }
+  .detail-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+  }
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+  .check-pill {
+    padding: 8px 11px;
+    font-size: 13px;
+  }
+}

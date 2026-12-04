@@ -461,14 +461,14 @@ function renderRoster() {
       : `<span class="muted">—</span>`;
     return `
       <tr data-open-player="${p.id}">
-        <td class="muted">${idx + 1}</td>
-        <td><span class="rank-badge rank-${esc(p.rank)}">${esc(p.rank)}</span></td>
-        <td><strong>${esc(p.name)}</strong>${p.playerId ? `<div class="muted" style="font-size:11px">ID: ${esc(p.playerId)}</div>` : ""}</td>
-        <td><strong>${fmtPower(p.power)}</strong></td>
-        <td>${p.fc ? `<span class="fc-badge fc-${esc(p.fc)}">${esc(p.fc)}</span>` : "—"}</td>
-        <td>${troopBadges(p)}</td>
-        <td>${voted.length ? voted.map(h => `<span class="tag tag-yes">${esc(h)}</span>`).join(" ") : '<span class="muted">—</span>'}</td>
-        <td>${svsTag}</td>
+        <td class="muted col-idx" data-label="#">${idx + 1}</td>
+        <td data-label="Rank"><span class="rank-badge rank-${esc(p.rank)}">${esc(p.rank)}</span></td>
+        <td class="col-player" data-label="Player"><strong>${esc(p.name)}</strong>${p.playerId ? `<div class="muted" style="font-size:11px">ID: ${esc(p.playerId)}</div>` : ""}</td>
+        <td data-label="Power"><strong>${fmtPower(p.power)}</strong></td>
+        <td data-label="Furnace">${p.fc ? `<span class="fc-badge fc-${esc(p.fc)}">${esc(p.fc)}</span>` : "—"}</td>
+        <td data-label="Troops">${troopBadges(p)}</td>
+        <td data-label="Voted Heroes">${voted.length ? voted.map(h => `<span class="tag tag-yes">${esc(h)}</span>`).join(" ") : '<span class="muted">—</span>'}</td>
+        <td data-label="SVS">${svsTag}</td>
       </tr>
     `;
   }).join("");
@@ -614,16 +614,16 @@ function renderTroops() {
 
   document.getElementById("troopsTbody").innerHTML = list.map(p => `
     <tr data-open-player="${p.id}">
-      <td><span class="rank-badge rank-${esc(p.rank)}">${esc(p.rank)}</span></td>
-      <td><strong>${esc(p.name)}</strong></td>
-      <td>${fmtPower(p.power)}</td>
-      <td>${p.fc ? `<span class="fc-badge fc-${esc(p.fc)}">${esc(p.fc)}</span>` : "—"}</td>
-      <td>${esc(p.infCamp || "—")}</td>
-      <td>${esc(p.lanCamp || "—")}</td>
-      <td>${esc(p.mmCamp || "—")}</td>
-      <td>${tierTag(p.tInf)}</td>
-      <td>${tierTag(p.tLan)}</td>
-      <td>${tierTag(p.tMm)}</td>
+      <td data-label="Rank"><span class="rank-badge rank-${esc(p.rank)}">${esc(p.rank)}</span></td>
+      <td class="col-player" data-label="Player"><strong>${esc(p.name)}</strong></td>
+      <td data-label="Power">${fmtPower(p.power)}</td>
+      <td data-label="Furnace">${p.fc ? `<span class="fc-badge fc-${esc(p.fc)}">${esc(p.fc)}</span>` : "—"}</td>
+      <td data-label="Infantry Camp">${esc(p.infCamp || "—")}</td>
+      <td data-label="Lancer Camp">${esc(p.lanCamp || "—")}</td>
+      <td data-label="Marksman Camp">${esc(p.mmCamp || "—")}</td>
+      <td data-label="Infantry Tier">${tierTag(p.tInf)}</td>
+      <td data-label="Lancer Tier">${tierTag(p.tLan)}</td>
+      <td data-label="Marksman Tier">${tierTag(p.tMm)}</td>
     </tr>
   `).join("");
 }
@@ -679,14 +679,14 @@ function renderSvs() {
     const topH = POLL_HEROES.filter(h => (p.heroes || {})[h] === "Yes").slice(0, 4).join(", ");
     return `
       <tr data-open-player="${p.id}">
-        <td><span class="rank-badge rank-${esc(p.rank)}">${esc(p.rank)}</span></td>
-        <td><strong>${esc(p.name)}</strong></td>
-        <td>${fmtPower(p.power)}</td>
-        <td>${p.fc ? `<span class="fc-badge fc-${esc(p.fc)}">${esc(p.fc)}</span>` : "—"}</td>
-        <td>${troopBadges(p)}</td>
-        ${SVS_SLOTS.map(s => (p.svsSlots || {})[s] === "Yes" ? `<td class="c chk-yes">✓</td>` : `<td class="c chk-no">–</td>`).join("")}
-        <td class="muted">${esc(topH || "—")}</td>
-        <td class="muted">${esc(p.notes || "")}</td>
+        <td data-label="Rank"><span class="rank-badge rank-${esc(p.rank)}">${esc(p.rank)}</span></td>
+        <td class="col-player" data-label="Player"><strong>${esc(p.name)}</strong></td>
+        <td data-label="Power">${fmtPower(p.power)}</td>
+        <td data-label="Furnace">${p.fc ? `<span class="fc-badge fc-${esc(p.fc)}">${esc(p.fc)}</span>` : "—"}</td>
+        <td data-label="Troops">${troopBadges(p)}</td>
+        ${SVS_SLOTS.map(s => (p.svsSlots || {})[s] === "Yes" ? `<td class="c chk-yes" data-label="${s} UTC">✓</td>` : `<td class="c chk-no" data-label="${s} UTC">–</td>`).join("")}
+        <td class="muted" data-label="Top Heroes">${esc(topH || "—")}</td>
+        <td class="muted" data-label="Notes">${esc(p.notes || "—")}</td>
       </tr>
     `;
   }).join("");
