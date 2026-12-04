@@ -259,6 +259,12 @@ document.getElementById("mainTabs").addEventListener("click", e => {
   if (btn) switchTab(btn.dataset.tab);
 });
 
+document.getElementById("btnHomeLogo").addEventListener("click", () => {
+  closeModal();
+  closeSelfPortal();
+  switchTab("overview");
+});
+
 document.getElementById("btnQuickAdd").addEventListener("click", () => {
   requirePin(() => {
     loadPlayerIntoEditor(null);
