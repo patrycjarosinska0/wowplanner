@@ -399,9 +399,29 @@ document.getElementById("rankFilterPills").addEventListener("click", e => {
 });
 document.getElementById("rankSearch").addEventListener("input", renderRanks);
 
+function normSearch(str) {
+  return String(str || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[øØ]/g, "o")
+    .replace(/[đĐ]/g, "d")
+    .replace(/[łŁ]/g, "l")
+    .replace(/[ıİ]/g, "i")
+    .toLowerCase()
+    .trim();
+}
+
+function matchesQuery(p, q) {
+  if (!q) return true;
+  const nq = normSearch(q);
+  return normSearch(p.name).includes(nq)
+    || normSearch(p.sheetName).includes(nq)
+    || String(p.playerId || "").toLowerCase().includes(nq);
+}
+
 /* ---------- TAB 3: FULL ROSTER ---------- */
 function renderRoster() {
-  const q = document.getElementById("rosterSearch").value.trim().toLowerCase();
+  const q = document.getElementById("rosterSearch").value.trim();
   const r = document.getElementById("fRank").value;
   const fc = document.getElementById("fFc").value;
   const tr = document.getElementById("fTroop").value;
@@ -410,7 +430,7 @@ function renderRoster() {
   const sort = document.getElementById("fSort").value;
 
   let list = players.filter(p => {
-    if (q && !p.name.toLowerCase().includes(q) && !(p.playerId || "").includes(q) && !(p.sheetName || "").toLowerCase().includes(q)) return false;
+    if (!matchesQuery(p, q)) return false;
     if (r && p.rank !== r) return false;
     if (fc && p.fc !== fc) return false;
     if (tr === "T12" && !(p.tInf === "T12" || p.tLan === "T12" || p.tMm === "T12")) return false;
@@ -457,6 +477,16 @@ function renderRoster() {
 ["rosterSearch", "fRank", "fFc", "fTroop", "fHero", "fSvs", "fSort"].forEach(id => {
   document.getElementById(id).addEventListener("input", renderRoster);
   document.getElementById(id).addEventListener("change", renderRoster);
+});
+
+document.getElementById("btnClearRosterFilters").addEventListener("click", () => {
+  document.getElementById("rosterSearch").value = "";
+  ["fRank", "fFc", "fTroop", "fHero", "fSvs"].forEach(id => {
+    document.getElementById(id).value = "";
+  });
+  document.getElementById("fSort").value = "power-desc";
+  renderRoster();
+  document.getElementById("rosterSearch").focus();
 });
 
 /* ---------- TAB 4: HEROES ---------- */

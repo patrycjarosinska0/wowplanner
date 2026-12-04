@@ -90,8 +90,14 @@
 
     <!-- TAB 3: FULL ROSTER -->
     <section class="tab-panel" id="tab-roster">
+      <div class="roster-search-row">
+        <div class="search-box">
+          <span class="search-icon">🔍</span>
+          <input type="search" class="input search-input-lg" id="rosterSearch" placeholder="Search player by name or ID (e.g. Synmor, Thomas, Shiro)..." autocomplete="off" />
+        </div>
+        <button type="button" class="btn btn-ghost" id="btnClearRosterFilters">✕ Clear Filters</button>
+      </div>
       <div class="filter-bar">
-        <input type="search" class="input" id="rosterSearch" placeholder="Search name or Player ID..." />
         <select class="select" id="fRank">
           <option value="">All Ranks</option>
           <option value="R5">R5 (Leader)</option>
