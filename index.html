@@ -40,6 +40,7 @@
       <button class="tab" data-tab="heroes">⚔️ Heroes</button>
       <button class="tab" data-tab="troops">🛡️ Troops &amp; Camps</button>
       <button class="tab" data-tab="svs">🗓️ SVS Schedule</button>
+      <button class="tab" data-tab="suggestions">💡 Suggestions</button>
       <button class="tab" data-tab="import">📸 Import Screenshots</button>
       <button class="tab" data-tab="editor">✏️ Add / Edit</button>
     </nav>
@@ -245,7 +246,64 @@
       </div>
     </section>
 
-    <!-- TAB 7: IMPORT SCREENSHOTS -->
+    <!-- TAB 7: SUGGESTIONS (OPEN FOR ALL PLAYERS) -->
+    <section class="tab-panel" id="tab-suggestions">
+      <div class="panel sug-form-panel">
+        <div class="panel-head">
+          <div>
+            <h3>💡 Alliance Suggestions &amp; Feedback</h3>
+            <div class="muted">Open to all players — request features, share feedback, or suggest SVS ideas anonymously or with your nickname</div>
+          </div>
+        </div>
+        <form id="sugForm" class="sug-form">
+          <div class="sug-top-row">
+            <label>Category
+              <select class="select" id="sugCategory">
+                <option value="Feature Request">✨ Feature Request</option>
+                <option value="Feedback">💬 Feedback</option>
+                <option value="SVS / Strategy">⚔️ SVS / Strategy</option>
+                <option value="Bug / Fix">🐛 Bug / Fix</option>
+                <option value="General">📌 General</option>
+              </select>
+            </label>
+            <label class="sug-anon-toggle">
+              <span class="field-label" style="margin:0;">Identity</span>
+              <span class="check-pill sug-anon-pill">
+                <input type="checkbox" id="sugAnonymous" checked />
+                <span>🕵️ Post anonymously</span>
+              </span>
+            </label>
+            <label id="sugNickWrap" class="hidden">Your Nickname
+              <input class="input" id="sugNickname" list="allianceNamesList" placeholder="Type or pick your nickname..." maxlength="60" autocomplete="off" />
+              <datalist id="allianceNamesList"></datalist>
+            </label>
+          </div>
+
+          <label class="sug-msg-label">Your Suggestion or Feedback *
+            <textarea class="input sug-textarea" id="sugMessage" rows="3" maxlength="1000" required placeholder="What would you like to see added, improved, or discussed?"></textarea>
+          </label>
+
+          <div class="form-actions" style="justify-content:space-between;flex-wrap:wrap;">
+            <span class="save-msg" id="sugStatusMsg"></span>
+            <button type="submit" class="btn btn-primary" id="btnSubmitSug">📨 Submit Suggestion</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="toolbar">
+        <div class="pill-group" id="sugFilterPills">
+          <button class="pill active" data-sfilter="ALL">All</button>
+          <button class="pill" data-sfilter="Open">Open</button>
+          <button class="pill" data-sfilter="Planned">Planned</button>
+          <button class="pill" data-sfilter="Done">Done</button>
+        </div>
+        <span class="muted" id="sugCountMeta"></span>
+      </div>
+
+      <div class="sug-list" id="sugList"></div>
+    </section>
+
+    <!-- TAB 8: IMPORT SCREENSHOTS -->
     <section class="tab-panel" id="tab-import">
       <div id="importLockBanner" class="lock-wall hidden">
         <div class="lock-icon">🔒</div>

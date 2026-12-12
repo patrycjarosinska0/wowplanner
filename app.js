@@ -1,6 +1,8 @@
 const STORAGE_KEY = "wow_alliance_tracker_v3";
 const PIN_STORAGE_KEY = "wow_alliance_pin_v1";
 const PASSCODES_STORAGE_KEY = "wow_alliance_passcodes_v1";
+const SUGGESTIONS_STORAGE_KEY = "wow_alliance_suggestions_v1";
+const UPVOTED_STORAGE_KEY = "wow_alliance_upvoted_v1";
 const GEMINI_KEY_STORAGE = "wow_alliance_gemini_key";
 const DEFAULT_PIN = "2026";
 
@@ -32,6 +34,8 @@ let activeHeroView = "by-hero";
 let activeHeroChip = "Renee";
 let activeTroopFilter = "ALL";
 let activeSvsSlot = "ALL";
+let activeSugFilter = "ALL";
+let suggestions = loadLocalSuggestions();
 let currentModalPlayerId = null;
 
 // Screenshot Importer state
@@ -144,6 +148,7 @@ function updateLockUI() {
   document.getElementById("editorWorkspace").classList.toggle("hidden", !isUnlocked);
   document.getElementById("importLockBanner").classList.toggle("hidden", isUnlocked);
   document.getElementById("importWorkspace").classList.toggle("hidden", !isUnlocked);
+  if (typeof renderSuggestions === "function") renderSuggestions();
 }
 
 function requirePin(onSuccess) {
@@ -252,6 +257,7 @@ function switchTab(tabName) {
   updateLockUI();
   renderAll();
   syncFromLiveApi(false);
+  if (tabName === "suggestions") syncSuggestions();
 }
 
 document.getElementById("mainTabs").addEventListener("click", e => {
@@ -1671,6 +1677,227 @@ document.getElementById("seChangePass").addEventListener("click", async () => {
   document.getElementById("seSaveMsg").textContent = "🔑 Passcode updated!";
 });
 
+/* ---------- TAB 7: SUGGESTIONS BOX (OPEN TO ALL PLAYERS) ---------- */
+function loadLocalSuggestions() {
+  try { return JSON.parse(localStorage.getItem(SUGGESTIONS_STORAGE_KEY) || "[]"); }
+  catch (e) { return []; }
+}
+
+function saveLocalSuggestions() {
+  localStorage.setItem(SUGGESTIONS_STORAGE_KEY, JSON.stringify(suggestions));
+}
+
+function getUpvotedSet() {
+  try { return new Set(JSON.parse(localStorage.getItem(UPVOTED_STORAGE_KEY) || "[]").map(Number)); }
+  catch (e) { return new Set(); }
+}
+
+function markUpvoted(id) {
+  const s = getUpvotedSet();
+  s.add(Number(id));
+  localStorage.setItem(UPVOTED_STORAGE_KEY, JSON.stringify([...s]));
+}
+
+async function syncSuggestions() {
+  try {
+    const resp = await fetch("/api/suggestions", { cache: "no-store" });
+    if (!resp.ok) return;
+    const ct = resp.headers.get("content-type") || "";
+    if (!ct.includes("application/json")) return;
+    const data = await resp.json();
+    if (Array.isArray(data.suggestions)) {
+      suggestions = data.suggestions;
+      renderSuggestions();
+    }
+  } catch (e) {}
+}
+
+function fmtSugDate(dt) {
+  if (!dt) return "Just now";
+  const d = new Date(dt.includes("T") ? dt : dt.replace(" ", "T") + "Z");
+  if (isNaN(d.getTime())) return dt;
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) + " · " +
+    d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+}
+
+function renderSuggestions() {
+  const dl = document.getElementById("allianceNamesList");
+  if (dl && !dl.children.length) {
+    dl.innerHTML = [...players]
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map(p => `<option value="${esc(p.name)}"></option>`)
+      .join("");
+  }
+
+  const list = activeSugFilter === "ALL"
+    ? suggestions
+    : suggestions.filter(s => (s.status || "Open") === activeSugFilter);
+
+  document.getElementById("sugCountMeta").textContent = `${list.length} ${list.length === 1 ? "suggestion" : "suggestions"}`;
+  const upvoted = getUpvotedSet();
+
+  const container = document.getElementById("sugList");
+  if (!list.length) {
+    container.innerHTML = `<div class="panel muted" style="text-align:center;padding:28px;">No suggestions yet — be the first to share an idea or request!</div>`;
+    return;
+  }
+
+  container.innerHTML = list.map(s => {
+    const isAnon = !!s.is_anonymous || s.author === "Anonymous";
+    const status = s.status || "Open";
+    const hasVoted = upvoted.has(Number(s.id));
+    return `
+      <div class="sug-card">
+        <div class="sug-card-head">
+          <div class="sug-author-wrap">
+            <span class="sug-author ${isAnon ? "anon" : ""}">${isAnon ? "🕵️ Anonymous" : "👤 " + esc(s.author)}</span>
+            <span class="tag">${esc(s.category || "General")}</span>
+            <span class="tag sug-status-${esc(status)}">${esc(status)}</span>
+          </div>
+          <span class="muted" style="font-size:11.5px;">${esc(fmtSugDate(s.created_at))}</span>
+        </div>
+        <div class="sug-message">${esc(s.message)}</div>
+        <div class="sug-card-foot">
+          <button type="button" class="sug-upvote-btn ${hasVoted ? "voted" : ""}" data-sug-upvote="${s.id}" ${hasVoted ? "disabled" : ""}>
+            👍 ${hasVoted ? "Upvoted" : "Upvote"} (${Number(s.upvotes) || 0})
+          </button>
+          ${isUnlocked ? `
+            <div class="sug-admin-bar">
+              <select class="mini-select" data-sug-status="${s.id}" title="Update status">
+                ${["Open", "Planned", "Done"].map(st => `<option value="${st}" ${status === st ? "selected" : ""}>${st}</option>`).join("")}
+              </select>
+              <button type="button" class="btn btn-danger" style="padding:4px 9px;font-size:12px;" data-sug-delete="${s.id}">🗑️</button>
+            </div>
+          ` : ""}
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+document.getElementById("sugAnonymous").addEventListener("change", e => {
+  const wrap = document.getElementById("sugNickWrap");
+  wrap.classList.toggle("hidden", e.target.checked);
+  if (!e.target.checked) document.getElementById("sugNickname").focus();
+});
+
+document.getElementById("sugFilterPills").addEventListener("click", e => {
+  const btn = e.target.closest(".pill");
+  if (!btn) return;
+  activeSugFilter = btn.dataset.sfilter;
+  document.querySelectorAll("#sugFilterPills .pill").forEach(b => b.classList.toggle("active", b === btn));
+  renderSuggestions();
+});
+
+document.getElementById("sugForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const isAnonymous = document.getElementById("sugAnonymous").checked;
+  const author = isAnonymous ? "Anonymous" : (document.getElementById("sugNickname").value.trim() || "Anonymous");
+  const category = document.getElementById("sugCategory").value;
+  const message = document.getElementById("sugMessage").value.trim();
+  const msgEl = document.getElementById("sugStatusMsg");
+  const btn = document.getElementById("btnSubmitSug");
+
+  if (message.length < 3) {
+    msgEl.textContent = "Please write at least 3 characters.";
+    return;
+  }
+
+  btn.disabled = true;
+  msgEl.textContent = "Submitting...";
+
+  try {
+    if (useLiveApi) {
+      await apiFetch("suggestions", {
+        method: "POST",
+        body: JSON.stringify({ author, isAnonymous, category, message })
+      });
+      await syncSuggestions();
+    } else {
+      suggestions.unshift({
+        id: Math.max(0, ...suggestions.map(x => Number(x.id) || 0)) + 1,
+        author,
+        is_anonymous: isAnonymous ? 1 : 0,
+        category,
+        message,
+        status: "Open",
+        upvotes: 0,
+        created_at: new Date().toISOString()
+      });
+      saveLocalSuggestions();
+      renderSuggestions();
+    }
+    document.getElementById("sugMessage").value = "";
+    msgEl.textContent = "✓ Suggestion posted!";
+  } catch (err) {
+    msgEl.textContent = "Error: " + err.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById("sugList").addEventListener("click", async e => {
+  const upBtn = e.target.closest("[data-sug-upvote]");
+  if (upBtn) {
+    const id = Number(upBtn.dataset.sugUpvote);
+    if (getUpvotedSet().has(id)) return;
+    markUpvoted(id);
+    if (useLiveApi) {
+      try {
+        await apiFetch(`suggestions/${id}/upvote`, { method: "POST" });
+        await syncSuggestions();
+      } catch (err) {}
+    } else {
+      const item = suggestions.find(s => Number(s.id) === id);
+      if (item) item.upvotes = (Number(item.upvotes) || 0) + 1;
+      saveLocalSuggestions();
+      renderSuggestions();
+    }
+    return;
+  }
+
+  const delBtn = e.target.closest("[data-sug-delete]");
+  if (delBtn) {
+    const id = Number(delBtn.dataset.sugDelete);
+    requirePin(async () => {
+      if (!confirm("Delete this suggestion?")) return;
+      if (useLiveApi) {
+        try {
+          await apiFetch(`admin/suggestions/${id}`, { method: "DELETE" });
+          await syncSuggestions();
+        } catch (err) { alert("Delete failed: " + err.message); }
+      } else {
+        suggestions = suggestions.filter(s => Number(s.id) !== id);
+        saveLocalSuggestions();
+        renderSuggestions();
+      }
+    });
+  }
+});
+
+document.getElementById("sugList").addEventListener("change", e => {
+  const sel = e.target.closest("[data-sug-status]");
+  if (!sel) return;
+  const id = Number(sel.dataset.sugStatus);
+  const status = sel.value;
+  requirePin(async () => {
+    if (useLiveApi) {
+      try {
+        await apiFetch(`admin/suggestions/${id}/status`, {
+          method: "POST",
+          body: JSON.stringify({ status })
+        });
+        await syncSuggestions();
+      } catch (err) { alert("Update failed: " + err.message); }
+    } else {
+      const item = suggestions.find(s => Number(s.id) === id);
+      if (item) item.status = status;
+      saveLocalSuggestions();
+      renderSuggestions();
+    }
+  });
+});
+
 /* ---------- INIT ---------- */
 function initDropdowns() {
   const fHero = document.getElementById("fHero");
@@ -1685,6 +1912,7 @@ function renderAll() {
   renderHeroes();
   renderTroops();
   renderSvs();
+  renderSuggestions();
   populateEditorControls();
 }
 
@@ -1692,3 +1920,4 @@ initDropdowns();
 updateLockUI();
 renderAll();
 syncFromLiveApi();
+syncSuggestions();

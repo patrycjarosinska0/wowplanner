@@ -98,6 +98,54 @@ export async function onRequest(context) {
         await db.prepare("DELETE FROM passcodes WHERE player_id = ?").bind(id).run();
         return json({ ok: true });
       }
+
+      if (method === "POST" && route.startsWith("admin/suggestions/") && route.endsWith("/status")) {
+        const id = Number(route.split("/")[2]);
+        const { status } = await request.json();
+        const allowed = ["Open", "Planned", "Done"];
+        if (!allowed.includes(status)) return json({ error: "Invalid status" }, 400);
+        await db.prepare("UPDATE suggestions SET status = ? WHERE id = ?").bind(status, id).run();
+        return json({ ok: true });
+      }
+
+      if (method === "DELETE" && route.startsWith("admin/suggestions/")) {
+        const id = Number(route.split("/")[2]);
+        await db.prepare("DELETE FROM suggestions WHERE id = ?").bind(id).run();
+        return json({ ok: true });
+      }
+    }
+
+    // 4b. Public Suggestions Box routes (open to all players)
+    if (method === "GET" && route === "suggestions") {
+      const sRows = await db.prepare("SELECT id, author, is_anonymous, category, message, status, upvotes, created_at FROM suggestions ORDER BY id DESC").all();
+      return json({ suggestions: sRows.results || [] });
+    }
+
+    if (method === "POST" && route === "suggestions") {
+      const { author, isAnonymous, category, message } = await request.json();
+      const msg = String(message || "").trim();
+      if (msg.length < 3) return json({ error: "Please write at least 3 characters." }, 400);
+      if (msg.length > 1000) return json({ error: "Suggestion is too long (max 1000 characters)." }, 400);
+      const anon = isAnonymous ? 1 : 0;
+      const cleanAuthor = anon ? "Anonymous" : (String(author || "").trim().slice(0, 60) || "Anonymous");
+      const allowedCats = ["Feature Request", "Feedback", "SVS / Strategy", "Bug / Fix", "General"];
+      const cleanCat = allowedCats.includes(category) ? category : "General";
+
+      const res = await db.prepare(
+        "INSERT INTO suggestions (author, is_anonymous, category, message, status, upvotes, created_at) VALUES (?, ?, ?, ?, 'Open', 0, CURRENT_TIMESTAMP)"
+      ).bind(cleanAuthor, anon, cleanCat, msg).run();
+
+      const created = await db.prepare("SELECT id, author, is_anonymous, category, message, status, upvotes, created_at FROM suggestions WHERE id = ?")
+        .bind(res.meta?.last_row_id).first();
+      return json({ ok: true, suggestion: created }, 201);
+    }
+
+    if (method === "POST" && route.startsWith("suggestions/") && route.endsWith("/upvote")) {
+      const id = Number(route.split("/")[1]);
+      if (!id) return json({ error: "Invalid suggestion ID" }, 400);
+      await db.prepare("UPDATE suggestions SET upvotes = upvotes + 1 WHERE id = ?").bind(id).run();
+      const updated = await db.prepare("SELECT id, upvotes FROM suggestions WHERE id = ?").bind(id).first();
+      return json({ ok: true, id, upvotes: updated ? updated.upvotes : 0 });
     }
 
     // 5. Player Self-Service routes (Option A: Player ID + Personal Passcode)
