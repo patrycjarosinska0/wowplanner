@@ -1398,7 +1398,7 @@ async function hashPasscode(playerId, pass) {
 }
 
 function showSelfStep(stepName) {
-  ["Identify", "Passcode", "Edit"].forEach(s => {
+  ["Identify", "Register", "Passcode", "Edit"].forEach(s => {
     document.getElementById(`selfStep${s}`).classList.toggle("hidden", s !== stepName);
   });
 }
@@ -1435,6 +1435,78 @@ document.getElementById("selfModal").addEventListener("click", e => {
   if (e.target.id === "selfModal") closeSelfPortal();
 });
 document.getElementById("selfBackToId").addEventListener("click", () => showSelfStep("Identify"));
+
+document.getElementById("btnOpenSelfRegister").addEventListener("click", () => {
+  const prefillId = document.getElementById("selfLookupId").value.trim();
+  document.getElementById("selfRegId").value = prefillId;
+  document.getElementById("selfRegName").value = "";
+  document.getElementById("selfRegPass1").value = "";
+  document.getElementById("selfRegPass2").value = "";
+  document.getElementById("selfRegError").textContent = "";
+  showSelfStep("Register");
+  setTimeout(() => document.getElementById(prefillId ? "selfRegName" : "selfRegId").focus(), 40);
+});
+
+document.getElementById("selfRegBack").addEventListener("click", () => showSelfStep("Identify"));
+
+document.getElementById("selfRegisterForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const gameId = document.getElementById("selfRegId").value.trim();
+  const name = document.getElementById("selfRegName").value.trim();
+  const p1 = document.getElementById("selfRegPass1").value.trim();
+  const p2 = document.getElementById("selfRegPass2").value.trim();
+  const err = document.getElementById("selfRegError");
+  const btn = document.getElementById("selfRegSubmit");
+  err.textContent = "";
+
+  if (gameId.length < 5) { err.textContent = "Please enter a valid in-game Player ID (at least 5 characters)."; return; }
+  if (name.length < 2) { err.textContent = "Please enter your in-game nickname."; return; }
+  if (p1.length < 4) { err.textContent = "Passcode must be at least 4 digits/characters."; return; }
+  if (p1 !== p2) { err.textContent = "Passcodes do not match."; return; }
+
+  const dup = players.find(p => p.playerId && String(p.playerId).trim() === gameId);
+  if (dup) {
+    err.textContent = `Player ID ${gameId} is already linked to "${dup.name}". Go back and sign in with your ID.`;
+    return;
+  }
+
+  btn.disabled = true;
+  try {
+    let createdPlayer = null;
+    if (useLiveApi) {
+      const res = await apiFetch("self/register", {
+        method: "POST",
+        body: JSON.stringify({ gameId, name, passcode: p1 })
+      });
+      createdPlayer = res.player;
+      await syncFromLiveApi(true);
+      createdPlayer = players.find(x => x.id === createdPlayer.id) || createdPlayer;
+    } else {
+      const newId = Math.max(0, ...players.map(x => x.id)) + 1;
+      createdPlayer = {
+        id: newId, name, sheetName: "", playerId: gameId,
+        rank: "R1", rankTitle: "R1 · Da Forgot", power: 0, fc: "",
+        infCamp: "", mmCamp: "", lanCamp: "", tInf: "", tLan: "", tMm: "",
+        heroes: {}, svsStatus: "", svsSlots: {}, notes: ""
+      };
+      players.push(createdPlayer);
+      savePlayers();
+      const passMap = loadPasscodes();
+      passMap[String(newId)] = await hashPasscode(newId, p1);
+      savePasscodes(passMap);
+      renderAll();
+    }
+
+    selfTargetPlayer = createdPlayer;
+    selfVerifiedPasscode = p1;
+    openSelfEditStep(createdPlayer);
+    document.getElementById("seSaveMsg").textContent = "✓ Profile created! Fill out your stats below and click Save.";
+  } catch (ex) {
+    err.textContent = ex.message || "Could not create profile.";
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 document.getElementById("selfLookupForm").addEventListener("submit", e => {
   e.preventDefault();

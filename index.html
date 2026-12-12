@@ -562,9 +562,36 @@
             </select>
           </label>
           <div class="pin-error" id="selfLookupError"></div>
-          <div class="form-actions" style="justify-content:flex-end;">
-            <button type="button" class="btn btn-ghost" id="selfCancel1">Cancel</button>
-            <button type="submit" class="btn btn-primary">Continue →</button>
+          <div class="form-actions" style="justify-content:space-between;flex-wrap:wrap;">
+            <button type="button" class="btn btn-self" id="btnOpenSelfRegister">✨ New to Alliance? Register</button>
+            <div style="display:flex;gap:8px;">
+              <button type="button" class="btn btn-ghost" id="selfCancel1">Cancel</button>
+              <button type="submit" class="btn btn-primary">Continue →</button>
+            </div>
+          </div>
+        </form>
+      </div>
+
+      <!-- STEP 1B: REGISTER NEW PLAYER -->
+      <div class="modal-body hidden" id="selfStepRegister">
+        <form id="selfRegisterForm" class="self-stack">
+          <div class="muted">Join the roster! Enter your in-game Player ID, nickname, and a personal passcode — then fill out all your stats on the next screen. <em>(Officers will update your alliance rank.)</em></div>
+          <label class="self-label">In-Game Player ID *
+            <input required class="input" id="selfRegId" placeholder="e.g. 250739843" autocomplete="off" />
+          </label>
+          <label class="self-label">In-Game Nickname *
+            <input required class="input" id="selfRegName" placeholder="Your exact in-game name" maxlength="60" autocomplete="off" />
+          </label>
+          <label class="self-label">Create Personal Passcode (4+ digits) *
+            <input required type="password" inputmode="numeric" maxlength="16" class="input pin-input" id="selfRegPass1" placeholder="4+ digits" autocomplete="off" />
+          </label>
+          <label class="self-label">Confirm Personal Passcode *
+            <input required type="password" inputmode="numeric" maxlength="16" class="input pin-input" id="selfRegPass2" placeholder="Re-enter passcode" autocomplete="off" />
+          </label>
+          <div class="pin-error" id="selfRegError"></div>
+          <div class="form-actions" style="justify-content:space-between;">
+            <button type="button" class="btn btn-ghost" id="selfRegBack">← Back</button>
+            <button type="submit" class="btn btn-primary" id="selfRegSubmit">✨ Create Profile &amp; Fill Stats →</button>
           </div>
         </form>
       </div>

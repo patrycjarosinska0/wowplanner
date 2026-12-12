@@ -149,6 +149,59 @@ export async function onRequest(context) {
     }
 
     // 5. Player Self-Service routes (Option A: Player ID + Personal Passcode)
+    if (method === "POST" && route === "self/register") {
+      const { gameId, name, passcode } = await request.json();
+      const cleanId = String(gameId || "").trim();
+      const cleanName = String(name || "").trim().slice(0, 60);
+      const pass = String(passcode || "").trim();
+
+      if (cleanId.length < 5) return json({ error: "Please enter a valid in-game Player ID (at least 5 characters)." }, 400);
+      if (cleanName.length < 2) return json({ error: "Please enter your in-game nickname (at least 2 characters)." }, 400);
+      if (pass.length < 4) return json({ error: "Passcode must be at least 4 characters." }, 400);
+
+      // Check duplicate Player ID across existing players
+      const allRows = await db.prepare("SELECT id, data FROM players").all();
+      let maxId = 0;
+      for (const r of (allRows.results || [])) {
+        if (r.id > maxId) maxId = r.id;
+        const p = JSON.parse(r.data);
+        if (p.playerId && String(p.playerId).trim() === cleanId) {
+          return json({ error: `Player ID ${cleanId} is already registered to "${p.name}". Go back and sign in with your ID.` }, 409);
+        }
+      }
+
+      const newId = maxId + 1;
+      const newPlayer = {
+        id: newId,
+        name: cleanName,
+        sheetName: "",
+        playerId: cleanId,
+        rank: "R1",
+        rankTitle: "R1 · Da Forgot",
+        power: 0,
+        fc: "",
+        infCamp: "",
+        mmCamp: "",
+        lanCamp: "",
+        tInf: "",
+        tLan: "",
+        tMm: "",
+        heroes: {},
+        svsStatus: "",
+        svsSlots: {},
+        notes: ""
+      };
+
+      const hash = await sha256(`wow_salt_${newId}_${pass}`);
+      await db.batch([
+        db.prepare("INSERT INTO players (id, data, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)")
+          .bind(newId, JSON.stringify(newPlayer)),
+        db.prepare("INSERT INTO passcodes (player_id, hash, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)")
+          .bind(newId, hash)
+      ]);
+      return json({ ok: true, player: newPlayer }, 201);
+    }
+
     if (method === "POST" && route === "self/claim") {
       const { playerIdNum, bindGameId, passcode } = await request.json();
       const id = Number(playerIdNum);
