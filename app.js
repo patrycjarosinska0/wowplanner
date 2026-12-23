@@ -1170,7 +1170,7 @@ function loadImageFromFile(file) {
   });
 }
 
-function cropCanvasDataUrl(img, xFrac, yFrac, wFrac, hFrac, scale = 1.5) {
+function cropCanvasDataUrl(img, xFrac, yFrac, wFrac, hFrac, scale = 1.5, invertWhiteText = false) {
   const c = document.createElement("canvas");
   const sx = Math.floor(img.naturalWidth * xFrac);
   const sy = Math.floor(img.naturalHeight * yFrac);
@@ -1182,6 +1182,21 @@ function cropCanvasDataUrl(img, xFrac, yFrac, wFrac, hFrac, scale = 1.5) {
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  if (invertWhiteText) {
+    // Convert bright white game UI text on blue/purple cards -> crisp black ink on pure white background
+    const imgData = ctx.getImageData(0, 0, c.width, c.height);
+    const d = imgData.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const luma = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      let v;
+      if (luma >= 215) v = 0;
+      else if (luma <= 165) v = 255;
+      else v = Math.round(255 * (215 - luma) / 50);
+      d[i] = d[i + 1] = d[i + 2] = v;
+      d[i + 3] = 255;
+    }
+    ctx.putImageData(imgData, 0, 0);
+  }
   return c.toDataURL("image/png");
 }
 
@@ -1274,9 +1289,9 @@ async function analyzeWithOCR(files, shotType, heroOverride, troopOverride) {
 
     // Single-player Chief Profile / Gift Showcase screenshot -> extract ONLY 1 player!
     if (isProfile) {
-      // Upscale the profile card text region (excluding the right-hand "..." button) for crisp decimals & exact name
+      // Crop the Chief Profile text area (excluding left avatar & right "..." button) and convert white text -> black on white
       const img = await loadImageFromFile(files[i]);
-      const cardUrl = cropCanvasDataUrl(img, 0.28, 0.36, 0.54, 0.32, 2.5);
+      const cardUrl = cropCanvasDataUrl(img, 0.37, 0.45, 0.39, 0.31, 2.5, true);
       const cardRes = await worker.recognize(cardUrl);
       const cardText = cardRes.data.text || "";
       const cardLines = cardText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
@@ -1287,8 +1302,12 @@ async function analyzeWithOCR(files, shotType, heroOverride, troopOverride) {
       const gameId = idMatch ? idMatch[1] : "";
 
       let name = "";
-      const tagLine = useLines.find(l => /\[[^\]]{1,8}\]\s*\S+/.test(l) && !NON_PLAYER_LABELS.test(stripAllianceTag(l)))
-        || lines.find(l => /\[[^\]]{1,8}\]\s*\S+/.test(l) && !NON_PLAYER_LABELS.test(stripAllianceTag(l)));
+      const isGoodTagLine = l => {
+        if (!/\[[^\]]{1,8}\]\s*\S+/.test(l)) return false;
+        const c = stripAllianceTag(l);
+        return c.length >= 1 && !NON_PLAYER_LABELS.test(c) && !/^\d+$/.test(c);
+      };
+      const tagLine = useLines.find(isGoodTagLine) || lines.find(isGoodTagLine);
       if (tagLine) {
         name = stripAllianceTag(tagLine);
       } else {
@@ -1343,9 +1362,9 @@ async function analyzeWithOCR(files, shotType, heroOverride, troopOverride) {
 
     const img = await loadImageFromFile(files[i]);
     // Crop ONLY the text strips of Left cards (x: 20%..49%) and Right cards (x: 68%..97%),
-    // completely excluding the avatar images on the left of each card so OCR never reads avatar frames!
-    const leftUrl  = cropCanvasDataUrl(img, 0.20, 0.16, 0.29, 0.84, 2.0);
-    const rightUrl = cropCanvasDataUrl(img, 0.68, 0.16, 0.29, 0.84, 2.0);
+    // excluding avatars and converting bright white text on blue cards -> crisp black on white!
+    const leftUrl  = cropCanvasDataUrl(img, 0.20, 0.16, 0.29, 0.84, 2.0, true);
+    const rightUrl = cropCanvasDataUrl(img, 0.68, 0.16, 0.29, 0.84, 2.0, true);
 
     const leftRes  = await worker.recognize(leftUrl);
     const rightRes = await worker.recognize(rightUrl);
