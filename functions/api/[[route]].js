@@ -203,13 +203,32 @@ export async function onRequest(context) {
     if (method === "POST" && route.startsWith("suggestions/") && (route.endsWith("/upvote") || route.endsWith("/vote"))) {
       const id = Number(route.split("/")[1]);
       if (!id) return json({ error: "Invalid suggestion ID" }, 400);
-      let dir = "up";
+      let prevDir = "";
+      let nextDir = "up";
       if (route.endsWith("/vote")) {
         const body = await request.json().catch(() => ({}));
-        dir = body.dir === "down" ? "down" : "up";
+        prevDir = body.prev === "up" || body.prev === "down" ? body.prev : "";
+        if (body.dir === "up" || body.dir === "down") {
+          nextDir = body.dir;
+        } else if (body.dir === "" || body.dir === null) {
+          nextDir = "";
+        } else {
+          nextDir = "up";
+        }
       }
-      const col = dir === "down" ? "downvotes" : "upvotes";
-      await db.prepare(`UPDATE suggestions SET ${col} = COALESCE(${col}, 0) + 1 WHERE id = ?`).bind(id).run();
+      let upDelta = 0;
+      let downDelta = 0;
+      if (prevDir !== nextDir) {
+        if (prevDir === "up") upDelta -= 1;
+        if (prevDir === "down") downDelta -= 1;
+        if (nextDir === "up") upDelta += 1;
+        if (nextDir === "down") downDelta += 1;
+      }
+      if (upDelta !== 0 || downDelta !== 0) {
+        await db.prepare(
+          "UPDATE suggestions SET upvotes = MAX(0, COALESCE(upvotes, 0) + ?), downvotes = MAX(0, COALESCE(downvotes, 0) + ?) WHERE id = ?"
+        ).bind(upDelta, downDelta, id).run();
+      }
       const updated = await db.prepare("SELECT id, upvotes, COALESCE(downvotes, 0) AS downvotes FROM suggestions WHERE id = ?").bind(id).first();
       return json({ ok: true, id, upvotes: updated ? updated.upvotes : 0, downvotes: updated ? updated.downvotes : 0 });
     }

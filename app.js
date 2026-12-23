@@ -2340,9 +2340,15 @@ function getSugVotesMap() {
 
 function markSugVote(id, dir) {
   const m = getSugVotesMap();
-  m[String(id)] = dir;
+  if (dir === "up" || dir === "down") {
+    m[String(id)] = dir;
+  } else {
+    delete m[String(id)];
+  }
   localStorage.setItem(VOTED_SUG_STORAGE_KEY, JSON.stringify(m));
 }
+
+const pendingSugVotes = new Set();
 
 async function syncSuggestions() {
   try {
@@ -2397,12 +2403,13 @@ function renderSuggestions() {
         <div class="sug-message">${esc(s.message)}</div>
         <div class="sug-card-foot">
           <div class="sug-vote-group">
-            <button type="button" class="sug-upvote-btn ${myVote === "up" ? "voted" : ""}" data-sug-vote="up" data-sug-id="${s.id}" ${myVote ? "disabled" : ""}>
+            <button type="button" class="sug-upvote-btn ${myVote === "up" ? "voted" : ""}" data-sug-vote="up" data-sug-id="${s.id}" aria-pressed="${myVote === "up" ? "true" : "false"}" title="${myVote === "up" ? "Click to remove upvote" : (myVote === "down" ? "Switch vote to upvote" : "Upvote")}">
               👍 ${Number(s.upvotes) || 0}
             </button>
-            <button type="button" class="sug-upvote-btn ${myVote === "down" ? "voted-down" : ""}" data-sug-vote="down" data-sug-id="${s.id}" ${myVote ? "disabled" : ""}>
+            <button type="button" class="sug-upvote-btn ${myVote === "down" ? "voted-down" : ""}" data-sug-vote="down" data-sug-id="${s.id}" aria-pressed="${myVote === "down" ? "true" : "false"}" title="${myVote === "down" ? "Click to remove downvote" : (myVote === "up" ? "Switch vote to downvote" : "Downvote")}">
               👎 ${Number(s.downvotes) || 0}
             </button>
+            ${myVote ? `<span class="sug-vote-hint">Click again to undo or switch</span>` : ""}
           </div>
           ${isUnlocked ? `
             <div class="sug-admin-bar">
@@ -2502,25 +2509,44 @@ document.getElementById("sugList").addEventListener("click", async e => {
   if (vBtn) {
     const id = Number(vBtn.dataset.sugId);
     const dir = vBtn.dataset.sugVote;
+    if (pendingSugVotes.has(id)) return;
     const votesMap = getSugVotesMap();
-    if (votesMap[String(id)]) return;
-    markSugVote(id, dir);
-    if (useLiveApi) {
-      try {
+    const prev = votesMap[String(id)] || "";
+    const next = prev === dir ? "" : dir;
+
+    pendingSugVotes.add(id);
+    markSugVote(id, next);
+
+    const item = suggestions.find(s => Number(s.id) === id);
+    const prevUp = item ? Number(item.upvotes) || 0 : 0;
+    const prevDown = item ? Number(item.downvotes) || 0 : 0;
+    if (item) {
+      if (prev === "up") item.upvotes = Math.max(0, (Number(item.upvotes) || 0) - 1);
+      if (prev === "down") item.downvotes = Math.max(0, (Number(item.downvotes) || 0) - 1);
+      if (next === "up") item.upvotes = (Number(item.upvotes) || 0) + 1;
+      if (next === "down") item.downvotes = (Number(item.downvotes) || 0) + 1;
+    }
+    renderSuggestions();
+
+    try {
+      if (useLiveApi) {
         await apiFetch(`suggestions/${id}/vote`, {
           method: "POST",
-          body: JSON.stringify({ dir })
+          body: JSON.stringify({ dir: next, prev })
         });
         await syncSuggestions();
-      } catch (err) {}
-    } else {
-      const item = suggestions.find(s => Number(s.id) === id);
-      if (item) {
-        if (dir === "down") item.downvotes = (Number(item.downvotes) || 0) + 1;
-        else item.upvotes = (Number(item.upvotes) || 0) + 1;
+      } else {
+        saveLocalSuggestions();
       }
-      saveLocalSuggestions();
+    } catch (err) {
+      markSugVote(id, prev);
+      if (item) {
+        item.upvotes = prevUp;
+        item.downvotes = prevDown;
+      }
       renderSuggestions();
+    } finally {
+      pendingSugVotes.delete(id);
     }
     return;
   }
