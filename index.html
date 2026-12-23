@@ -174,6 +174,7 @@
           <option value="R1">R1 · Da Forgot</option>
         </select>
         <input type="search" class="input" id="heroSearch" placeholder="Filter players..." />
+        <button type="button" class="btn btn-primary" id="btnAddHero" title="R4/R5: Add a new hero to track">➕ Add Hero</button>
       </div>
       <div class="pill-group hero-chips" id="heroSelectorChips"></div>
       <div id="heroesContent"></div>
@@ -273,9 +274,14 @@
                 <span>🕵️ Post anonymously</span>
               </span>
             </label>
-            <label id="sugNickWrap" class="hidden">Your Nickname
-              <input class="input" id="sugNickname" list="allianceNamesList" placeholder="Type or pick your nickname..." maxlength="60" autocomplete="off" />
-              <datalist id="allianceNamesList"></datalist>
+          </div>
+
+          <div id="sugVerifyRow" class="sug-verify-row hidden">
+            <label>Your Player ID *
+              <input class="input" id="sugGameId" placeholder="e.g. 250739843" autocomplete="off" />
+            </label>
+            <label>Your Personal Passcode *
+              <input type="password" inputmode="numeric" maxlength="16" class="input" id="sugPasscode" placeholder="Passcode set in Update My Info" autocomplete="off" />
             </label>
           </div>
 
@@ -322,7 +328,8 @@
           <div class="import-controls">
             <label>Screenshot Type
               <select class="select" id="impType">
-                <option value="auto">Auto-Detect (Roster, Poll, or Troops)</option>
+                <option value="auto">Auto-Detect (Profile, Roster, Poll, or Troops)</option>
+                <option value="profile">Chief Profile (Single Player / Gift Showcase)</option>
                 <option value="roster">Alliance Members / Ranks</option>
                 <option value="poll">Alliance Poll (Hero Votes)</option>
                 <option value="troops">Troops Level (T11 / T12 / Poll)</option>
@@ -400,6 +407,7 @@
                 <tr>
                   <th class="c">Apply</th>
                   <th>Action</th>
+                  <th>Player ID</th>
                   <th>Player Name</th>
                   <th>Rank</th>
                   <th>Power (M)</th>
@@ -494,12 +502,15 @@
             <label>Marksman Camp<input class="input" id="edMmCamp" placeholder="FC10 Marksman" /></label>
 
             <div class="form-full">
-              <div class="field-label">MAX Skill Heroes (check all maxed)</div>
+              <div class="field-label-row">
+                <span class="field-label" style="margin:0;">MAX Skill Heroes (check all maxed)</span>
+                <button type="button" class="btn btn-ghost btn-xs" id="btnAddHeroFromEditor">➕ Add Hero</button>
+              </div>
               <div class="check-grid" id="edHeroesGrid"></div>
             </div>
 
-            <div class="form-full">
-              <div class="field-label">SVS Available UTC Hours</div>
+            <div class="form-full" id="edSvsWrap">
+              <div class="field-label">SVS Available UTC Hours (multi-select when Available)</div>
               <div class="check-grid" id="edSvsGrid"></div>
             </div>
 
@@ -619,17 +630,32 @@
       <div class="modal-body hidden" id="selfStepEdit">
         <div class="self-player-banner" id="selfEditBanner"></div>
         <form id="selfEditForm" class="form-grid">
+          <label>In-Game Nickname *<input required class="input" id="seName" maxlength="60" placeholder="Your current in-game name" /></label>
+          <label>Player ID (locked)
+            <input class="input input-locked" id="sePlayerIdLocked" readonly tabindex="-1" title="Player ID cannot be changed" />
+          </label>
           <label>Power (in Millions)<input type="number" step="0.1" class="input" id="sePower" /></label>
           <label>Furnace Level
             <select class="select" id="seFc">
               <option value="">—</option><option value="FC10">FC10</option><option value="FC9">FC9</option><option value="FC8">FC8</option><option value="FC7">FC7</option><option value="FC6">FC6</option><option value="FC5">FC5</option>
             </select>
           </label>
-          <label>SVS Availability
+          <label>Monthly SVS Availability
             <select class="select" id="seSvsStatus">
-              <option value="">Unknown</option><option value="Available">Available</option><option value="Not Available">Not Available</option>
+              <option value="">Not set</option>
+              <option value="Available">✅ Available</option>
+              <option value="Not Available">❌ Not Available</option>
             </select>
           </label>
+          <label>SVS Month
+            <input type="month" class="input" id="seSvsMonth" />
+          </label>
+
+          <div class="form-full hidden" id="seSvsWrap">
+            <div class="field-label">Select Your Available SVS UTC Hours (multiple allowed)</div>
+            <div class="check-grid" id="seSvsGrid"></div>
+          </div>
+
           <label>Infantry Tier
             <select class="select" id="seTInf"><option value="">—</option><option value="T12">T12</option><option value="T11">T11</option><option value="None">None</option></select>
           </label>
@@ -646,11 +672,6 @@
           <div class="form-full">
             <div class="field-label">My MAX Skill Heroes</div>
             <div class="check-grid" id="seHeroesGrid"></div>
-          </div>
-
-          <div class="form-full">
-            <div class="field-label">My SVS Available UTC Hours</div>
-            <div class="check-grid" id="seSvsGrid"></div>
           </div>
 
           <label class="form-full">Notes<input class="input" id="seNotes" placeholder="Availability or rally notes..." /></label>

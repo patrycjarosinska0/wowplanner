@@ -18,6 +18,17 @@ async function verifyAdminPin(db, pin) {
   return actual === expected;
 }
 
+async function getCustomHeroes(db) {
+  const row = await db.prepare("SELECT value FROM settings WHERE key = 'custom_heroes'").first();
+  if (!row || !row.value) return [];
+  try {
+    const parsed = JSON.parse(row.value);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (e) {
+    return [];
+  }
+}
+
 export async function onRequest(context) {
   const { request, env, params } = context;
   const db = env.DB;
@@ -31,9 +42,10 @@ export async function onRequest(context) {
     if (method === "GET" && route === "players") {
       const pRows = await db.prepare("SELECT data FROM players ORDER BY id ASC").all();
       const cRows = await db.prepare("SELECT player_id FROM passcodes").all();
+      const customHeroes = await getCustomHeroes(db);
       const players = (pRows.results || []).map(r => JSON.parse(r.data));
       const claimedIds = (cRows.results || []).map(r => r.player_id);
-      return json({ players, claimedIds });
+      return json({ players, claimedIds, customHeroes });
     }
 
     // 2. POST /api/pin/verify
@@ -61,6 +73,19 @@ export async function onRequest(context) {
       const pin = request.headers.get("X-Admin-Pin") || "";
       if (!(await verifyAdminPin(db, pin.trim()))) {
         return json({ error: "Invalid R4/R5 PIN" }, 403);
+      }
+
+      if (method === "POST" && route === "admin/heroes") {
+        const { name } = await request.json();
+        const clean = String(name || "").trim().slice(0, 40);
+        if (clean.length < 2) return json({ error: "Hero name must be at least 2 characters." }, 400);
+        const list = await getCustomHeroes(db);
+        if (!list.some(h => h.toLowerCase() === clean.toLowerCase())) {
+          list.push(clean);
+          await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('custom_heroes', ?)")
+            .bind(JSON.stringify(list)).run();
+        }
+        return json({ ok: true, customHeroes: list });
       }
 
       if (method === "POST" && route === "admin/player") {
@@ -117,35 +142,76 @@ export async function onRequest(context) {
 
     // 4b. Public Suggestions Box routes (open to all players)
     if (method === "GET" && route === "suggestions") {
-      const sRows = await db.prepare("SELECT id, author, is_anonymous, category, message, status, upvotes, created_at FROM suggestions ORDER BY id DESC").all();
+      const sRows = await db.prepare(
+        "SELECT id, author, is_anonymous, category, message, status, upvotes, COALESCE(downvotes, 0) AS downvotes, created_at FROM suggestions ORDER BY id DESC"
+      ).all();
       return json({ suggestions: sRows.results || [] });
     }
 
     if (method === "POST" && route === "suggestions") {
-      const { author, isAnonymous, category, message } = await request.json();
+      const { isAnonymous, gameId, passcode, category, message } = await request.json();
       const msg = String(message || "").trim();
       if (msg.length < 3) return json({ error: "Please write at least 3 characters." }, 400);
       if (msg.length > 1000) return json({ error: "Suggestion is too long (max 1000 characters)." }, 400);
+
       const anon = isAnonymous ? 1 : 0;
-      const cleanAuthor = anon ? "Anonymous" : (String(author || "").trim().slice(0, 60) || "Anonymous");
+      let cleanAuthor = "Anonymous";
+
+      if (!anon) {
+        const cleanGameId = String(gameId || "").trim();
+        const cleanPass = String(passcode || "").trim();
+        if (!cleanGameId || !cleanPass) {
+          return json({ error: "To post personally, enter your Player ID and personal passcode (or switch to Anonymous)." }, 400);
+        }
+        // Look up player by Player ID
+        const pRows = await db.prepare("SELECT id, data FROM players").all();
+        let matched = null;
+        for (const r of (pRows.results || [])) {
+          const p = JSON.parse(r.data);
+          if (p.playerId && String(p.playerId).trim() === cleanGameId) {
+            matched = p;
+            break;
+          }
+        }
+        if (!matched) {
+          return json({ error: `Player ID ${cleanGameId} not found. Register via "Update My Info" first or post anonymously.` }, 404);
+        }
+        const passRow = await db.prepare("SELECT hash FROM passcodes WHERE player_id = ?").bind(Number(matched.id)).first();
+        if (!passRow) {
+          return json({ error: `Profile "${matched.name}" hasn't set a personal passcode yet. Set one in "Update My Info" first.` }, 403);
+        }
+        const attempt = await sha256(`wow_salt_${matched.id}_${cleanPass}`);
+        if (attempt !== passRow.hash) {
+          return json({ error: "Incorrect personal passcode for that Player ID." }, 403);
+        }
+        cleanAuthor = matched.name;
+      }
+
       const allowedCats = ["Feature Request", "Feedback", "SVS / Strategy", "Bug / Fix", "General"];
       const cleanCat = allowedCats.includes(category) ? category : "General";
 
       const res = await db.prepare(
-        "INSERT INTO suggestions (author, is_anonymous, category, message, status, upvotes, created_at) VALUES (?, ?, ?, ?, 'Open', 0, CURRENT_TIMESTAMP)"
+        "INSERT INTO suggestions (author, is_anonymous, category, message, status, upvotes, downvotes, created_at) VALUES (?, ?, ?, ?, 'Open', 0, 0, CURRENT_TIMESTAMP)"
       ).bind(cleanAuthor, anon, cleanCat, msg).run();
 
-      const created = await db.prepare("SELECT id, author, is_anonymous, category, message, status, upvotes, created_at FROM suggestions WHERE id = ?")
-        .bind(res.meta?.last_row_id).first();
+      const created = await db.prepare(
+        "SELECT id, author, is_anonymous, category, message, status, upvotes, COALESCE(downvotes, 0) AS downvotes, created_at FROM suggestions WHERE id = ?"
+      ).bind(res.meta?.last_row_id).first();
       return json({ ok: true, suggestion: created }, 201);
     }
 
-    if (method === "POST" && route.startsWith("suggestions/") && route.endsWith("/upvote")) {
+    if (method === "POST" && route.startsWith("suggestions/") && (route.endsWith("/upvote") || route.endsWith("/vote"))) {
       const id = Number(route.split("/")[1]);
       if (!id) return json({ error: "Invalid suggestion ID" }, 400);
-      await db.prepare("UPDATE suggestions SET upvotes = upvotes + 1 WHERE id = ?").bind(id).run();
-      const updated = await db.prepare("SELECT id, upvotes FROM suggestions WHERE id = ?").bind(id).first();
-      return json({ ok: true, id, upvotes: updated ? updated.upvotes : 0 });
+      let dir = "up";
+      if (route.endsWith("/vote")) {
+        const body = await request.json().catch(() => ({}));
+        dir = body.dir === "down" ? "down" : "up";
+      }
+      const col = dir === "down" ? "downvotes" : "upvotes";
+      await db.prepare(`UPDATE suggestions SET ${col} = COALESCE(${col}, 0) + 1 WHERE id = ?`).bind(id).run();
+      const updated = await db.prepare("SELECT id, upvotes, COALESCE(downvotes, 0) AS downvotes FROM suggestions WHERE id = ?").bind(id).first();
+      return json({ ok: true, id, upvotes: updated ? updated.upvotes : 0, downvotes: updated ? updated.downvotes : 0 });
     }
 
     // 5. Player Self-Service routes (Option A: Player ID + Personal Passcode)
@@ -159,7 +225,6 @@ export async function onRequest(context) {
       if (cleanName.length < 2) return json({ error: "Please enter your in-game nickname (at least 2 characters)." }, 400);
       if (pass.length < 4) return json({ error: "Passcode must be at least 4 characters." }, 400);
 
-      // Check duplicate Player ID across existing players
       const allRows = await db.prepare("SELECT id, data FROM players").all();
       let maxId = 0;
       for (const r of (allRows.results || [])) {
@@ -189,6 +254,7 @@ export async function onRequest(context) {
         heroes: {},
         svsStatus: "",
         svsSlots: {},
+        svsUpdatedMonth: "",
         notes: ""
       };
 
@@ -249,10 +315,21 @@ export async function onRequest(context) {
       if (!pRow) return json({ error: "Player not found" }, 404);
       const player = JSON.parse(pRow.data);
 
-      // Whitelist only self-editable fields (never rank, name, or id)
-      const allowed = ["power", "fc", "svsStatus", "tInf", "tLan", "tMm", "infCamp", "lanCamp", "mmCamp", "heroes", "svsSlots", "notes"];
+      // Players CAN update their own nickname, NEVER their Player ID, internal id, or alliance rank
+      const allowed = [
+        "name", "power", "fc", "svsStatus", "svsUpdatedMonth",
+        "tInf", "tLan", "tMm", "infCamp", "lanCamp", "mmCamp",
+        "heroes", "svsSlots", "notes"
+      ];
       for (const k of allowed) {
-        if (updates && updates[k] !== undefined) player[k] = updates[k];
+        if (updates && updates[k] !== undefined) {
+          if (k === "name") {
+            const cleanName = String(updates.name || "").trim().slice(0, 60);
+            if (cleanName.length >= 2) player.name = cleanName;
+          } else {
+            player[k] = updates[k];
+          }
+        }
       }
 
       await db.prepare("UPDATE players SET data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?")

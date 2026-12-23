@@ -1,16 +1,48 @@
 const STORAGE_KEY = "wow_alliance_tracker_v3";
 const PIN_STORAGE_KEY = "wow_alliance_pin_v1";
 const PASSCODES_STORAGE_KEY = "wow_alliance_passcodes_v1";
+const CUSTOM_HEROES_KEY = "wow_alliance_custom_heroes_v1";
 const SUGGESTIONS_STORAGE_KEY = "wow_alliance_suggestions_v1";
-const UPVOTED_STORAGE_KEY = "wow_alliance_upvoted_v1";
+const VOTED_SUG_STORAGE_KEY = "wow_alliance_sug_votes_v2";
 const GEMINI_KEY_STORAGE = "wow_alliance_gemini_key";
 const DEFAULT_PIN = "2026";
 
 const POLL_HEROES = ["Renee", "Mia", "Hendrick", "Gatot", "Norah", "Reina", "Patrick"];
-const ALL_HEROES = [
+const BASE_HEROES = [
   "Renee", "Mia", "Hendrick", "Gatot", "Norah", "Reina", "Patrick",
   "Jessie/Jasser/Seo", "Blanchette", "Gordon", "Zinman", "Edith", "Ahmose", "Bradley", "Philly"
 ];
+let customHeroes = loadLocalCustomHeroes();
+let ALL_HEROES = [...BASE_HEROES];
+
+function loadLocalCustomHeroes() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(CUSTOM_HEROES_KEY) || "[]");
+    return Array.isArray(arr) ? arr : [];
+  } catch (e) { return []; }
+}
+
+function rebuildHeroList() {
+  const seen = new Set(BASE_HEROES.map(h => h.toLowerCase()));
+  const merged = [...BASE_HEROES];
+  for (const h of customHeroes) {
+    const clean = String(h || "").trim();
+    if (clean && !seen.has(clean.toLowerCase())) {
+      seen.add(clean.toLowerCase());
+      merged.push(clean);
+    }
+  }
+  ALL_HEROES = merged;
+  initDropdowns();
+  // Refresh hero checkboxes in Add/Edit tab
+  const edGrid = document.getElementById("edHeroesGrid");
+  if (edGrid) {
+    const checked = new Set(Array.from(document.querySelectorAll('input[name="edHero"]:checked')).map(c => c.value));
+    edGrid.innerHTML = ALL_HEROES.map(h =>
+      `<label class="check-pill"><input type="checkbox" name="edHero" value="${esc(h)}" ${checked.has(h) ? "checked" : ""} /> ${esc(h)}</label>`
+    ).join("");
+  }
+}
 const SVS_SLOTS = ["12-13", "13-14", "14-15", "15-16", "16-17"];
 const RANK_ORDER = { R5: 1, R4: 2, R3: 3, R2: 4, R1: 5, Sheet: 6 };
 const RANK_META = {
@@ -67,6 +99,10 @@ async function syncFromLiveApi(force = false) {
       lastLiveSync = Date.now();
       players = data.players;
       liveClaimedIds = new Set((data.claimedIds || []).map(Number));
+      if (Array.isArray(data.customHeroes)) {
+        customHeroes = data.customHeroes;
+        rebuildHeroList();
+      }
       renderAll();
       return true;
     }
@@ -595,6 +631,37 @@ document.getElementById("heroSelectorChips").addEventListener("click", e => {
 document.getElementById("heroRankFilter").addEventListener("change", renderHeroes);
 document.getElementById("heroSearch").addEventListener("input", renderHeroes);
 
+async function promptAddHero() {
+  requirePin(async () => {
+    const name = prompt("Enter the new Hero name to add (e.g. Hector, Gwen, Wu Ming):");
+    if (!name) return;
+    const clean = name.trim();
+    if (clean.length < 2) { alert("Hero name must be at least 2 characters."); return; }
+    if (ALL_HEROES.some(h => h.toLowerCase() === clean.toLowerCase())) {
+      alert(`"${clean}" is already in the heroes list.`);
+      return;
+    }
+    if (useLiveApi) {
+      try {
+        const res = await apiFetch("admin/heroes", { method: "POST", body: JSON.stringify({ name: clean }) });
+        customHeroes = res.customHeroes || [...customHeroes, clean];
+      } catch (err) {
+        alert("Failed to add hero: " + err.message);
+        return;
+      }
+    } else {
+      customHeroes.push(clean);
+      localStorage.setItem(CUSTOM_HEROES_KEY, JSON.stringify(customHeroes));
+    }
+    rebuildHeroList();
+    activeHeroChip = clean;
+    renderAll();
+  });
+}
+
+document.getElementById("btnAddHero").addEventListener("click", promptAddHero);
+document.getElementById("btnAddHeroFromEditor").addEventListener("click", promptAddHero);
+
 /* ---------- TAB 5: TROOPS & CAMPS ---------- */
 function renderTroops() {
   const t12Inf = players.filter(p => p.tInf === "T12").length;
@@ -769,17 +836,38 @@ function fileToBase64(file) {
   });
 }
 
-function findMatchingPlayer(name) {
-  const clean = String(name || "").trim().toLowerCase();
+const NON_PLAYER_LABELS = /^(gift\s*showcase|chief\s*profile|chief\s*gear|hero\s*gear|island|pets?|likes?|kills?|alliance|power|furnace|state|voted\s*members|alliance\s*members|personal\s*info|troops?|arena|online|offline|da\s*(bosses|grunts|fodder|forgot)|copy|share|more)$/i;
+
+function stripAllianceTag(name) {
+  return String(name || "")
+    .replace(/^\s*\[[^\]]{1,8}\]\s*/g, "")
+    .replace(/\bR[1-5]\b/g, "")
+    .trim();
+}
+
+function findMatchingPlayer(name, gameId = "") {
+  // 1. ALWAYS match by Player ID first (ID never changes even if nickname changes!)
+  const cleanId = String(gameId || "").trim();
+  if (cleanId) {
+    const byId = players.find(p => p.playerId && String(p.playerId).trim() === cleanId);
+    if (byId) return byId;
+  }
+  const clean = stripAllianceTag(name).toLowerCase();
   if (!clean) return null;
-  let match = players.find(p => p.name.toLowerCase() === clean || (p.sheetName || "").toLowerCase() === clean);
+  let match = players.find(p =>
+    stripAllianceTag(p.name).toLowerCase() === clean ||
+    stripAllianceTag(p.sheetName || "").toLowerCase() === clean
+  );
   if (match) return match;
-  // Fuzzy alpha-only fallback
-  const alpha = clean.replace(/[^a-z0-9]/g, "");
+  // Accent-insensitive & alpha-only fallback
+  const norm = normSearch(clean);
+  match = players.find(p => normSearch(stripAllianceTag(p.name)) === norm || normSearch(p.sheetName) === norm);
+  if (match) return match;
+  const alpha = norm.replace(/[^a-z0-9]/g, "");
   if (alpha.length >= 3) {
     match = players.find(p => {
-      const pa = p.name.toLowerCase().replace(/[^a-z0-9]/g, "");
-      const sa = (p.sheetName || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      const pa = normSearch(stripAllianceTag(p.name)).replace(/[^a-z0-9]/g, "");
+      const sa = normSearch(p.sheetName).replace(/[^a-z0-9]/g, "");
       return (pa && pa === alpha) || (sa && sa === alpha);
     });
   }
@@ -787,10 +875,28 @@ function findMatchingPlayer(name) {
 }
 
 function parsePowerStr(raw) {
-  const m = String(raw || "").match(/([\d.]+)\s*([BM])/i);
-  if (!m) return 0;
-  const val = parseFloat(m[1]);
-  return m[2].toUpperCase() === "B" ? Math.round(val * 1000 * 10) / 10 : val;
+  const s = String(raw || "").trim();
+  // Match abbreviated M or B (e.g., "456.5M", "1.3B")
+  const m = s.match(/([\d.]+)\s*([BM])\b/i);
+  if (m) {
+    const val = parseFloat(m[1]);
+    return m[2].toUpperCase() === "B" ? Math.round(val * 1000 * 10) / 10 : val;
+  }
+  // Match full comma-separated or raw integer power on Chief Profile (e.g., "456,512,340" -> 456.5M)
+  const full = s.match(/\b(\d{1,3}(?:,\d{3}){2,3})\b/);
+  if (full) {
+    const n = parseInt(full[1].replace(/,/g, ""), 10);
+    if (n >= 10_000_000 && n <= 9_999_999_999) {
+      return Math.round((n / 1_000_000) * 10) / 10;
+    }
+  }
+  // Match plain decimal million near fist icon (e.g., "456.5")
+  const dec = s.match(/\b(\d{2,4}\.\d)\b/);
+  if (dec) {
+    const v = parseFloat(dec[1]);
+    if (v >= 50 && v <= 5000) return v;
+  }
+  return 0;
 }
 
 function applyTroopOverrideObj(troopOverride) {
@@ -818,9 +924,15 @@ async function analyzeWithGemini(files, apiKey, shotType, heroOverride, troopOve
   for (let i = 0; i < files.length; i++) {
     status.textContent = `Analyzing screenshot ${i + 1} of ${files.length} with Gemini Vision...`;
     const b64 = await fileToBase64(files[i]);
-    const prompt = `Extract all Whiteout Survival players visible in this screenshot as strict JSON:
-{"screenType":"roster|poll|troops","pollOption":null_or_1_to_7,"players":[{"name":"string","rank":"R5|R4|R3|R2|R1|","powerM":number_in_millions,"fc":"FC10|FC9|...","tInf":"T12|T11|None|","tLan":"T12|T11|None|","tMm":"T12|T11|None|"}]}
-Notes: Convert B to millions (e.g. 1.3B = 1300). If poll screen says "selected option N", set pollOption to N. If troop tiers (T11/T12 Infantry, Lancer, Marksman) are shown, populate tInf, tLan, tMm. Return ONLY valid JSON.`;
+    const prompt = `Extract Whiteout Survival player data from this screenshot as strict JSON:
+{"screenType":"profile|roster|poll|troops","pollOption":null_or_1_to_7,"players":[{"playerId":"digits_or_empty","name":"string","rank":"R5|R4|R3|R2|R1|","powerM":number_in_millions,"fc":"FC10|FC9|...","tInf":"T12|T11|None|","tLan":"T12|T11|None|","tMm":"T12|T11|None|"}]}
+CRITICAL RULES:
+1. If this is a Chief Profile screen (shows "Gift Showcase", "Chief Gear", "ID:", "Kills", etc.), there is ONLY ONE player on the entire screenshot. NEVER treat "Gift Showcase" or any UI label as a player!
+2. Strip any alliance tag like "[WoW]" from the player's name (e.g. "[WoW] Cruciatum ϟ" -> "Cruciatum ϟ").
+3. Power is shown next to a fist icon: convert B to millions (1.3B = 1300), M stays in millions (456.5M = 456.5), and full numbers like 456,512,340 convert to millions (456.5).
+4. Always extract numeric playerId (e.g. "247594373") if visible next to "ID:".
+5. If poll screen says "selected option N", set pollOption to N.
+Return ONLY valid JSON.`;
 
     const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
       method: "POST",
@@ -840,9 +952,16 @@ Notes: Convert B to millions (e.g. 1.3B = 1300). If poll screen says "selected o
     const parsed = JSON.parse(txt);
     const optHero = heroOverride || (parsed.pollOption >= 1 && parsed.pollOption <= 7 ? POLL_HEROES[parsed.pollOption - 1] : "");
     const isHeroPoll = shotType === "poll" || (shotType === "auto" && parsed.screenType === "poll" && !troopOverride);
-    for (const pl of (parsed.players || [])) {
+    const rawPlayers = (parsed.screenType === "profile" || shotType === "profile")
+      ? (parsed.players || []).slice(0, 1)
+      : (parsed.players || []);
+
+    for (const pl of rawPlayers) {
+      const cleanName = stripAllianceTag(pl.name || "");
+      if (!cleanName || NON_PLAYER_LABELS.test(cleanName)) continue;
       results.push({
-        name: pl.name || "",
+        playerId: String(pl.playerId || "").replace(/\D/g, ""),
+        name: cleanName,
         rank: pl.rank || "",
         power: Number(pl.powerM) || 0,
         fc: pl.fc || "",
@@ -879,16 +998,65 @@ async function analyzeWithOCR(files, shotType, heroOverride, troopOverride) {
     const { data: { text } } = await Tesseract.recognize(files[i], "eng");
     const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
 
+    const isProfile = shotType === "profile" ||
+      (shotType === "auto" && (/gift\s*showcase|chief\s*profile|chief\s*gear|hero\s*gear/i.test(text) || /\bID\s*[:#]?\s*\d{7,11}\b/i.test(text)) && !/voted\s*members|alliance\s*members/i.test(text));
+
+    const detInf = /T12.*Inf|Inf.*T12/i.test(text) ? "T12" : /T11.*Inf|Inf.*T11/i.test(text) ? "T11" : "";
+    const detLan = /T12.*Lan|Lan.*T12/i.test(text) ? "T12" : /T11.*Lan|Lan.*T11/i.test(text) ? "T11" : "";
+    const detMm  = /T12.*Mark|Mark.*T12/i.test(text) ? "T12" : /T11.*Mark|Mark.*T11/i.test(text) ? "T11" : "";
+
+    // Single-player Chief Profile / Gift Showcase screenshot -> extract ONLY 1 player!
+    if (isProfile) {
+      const idMatch = text.match(/\bID\s*[:#]?\s*(\d{7,11})\b/i) || text.match(/\b(\d{8,10})\b/);
+      const gameId = idMatch ? idMatch[1] : "";
+
+      // Prefer name line with alliance tag like [WoW] Cruciatum
+      let name = "";
+      const tagLine = lines.find(l => /\[[^\]]{2,6}\]\s*\S+/.test(l) && !NON_PLAYER_LABELS.test(stripAllianceTag(l)));
+      if (tagLine) {
+        name = stripAllianceTag(tagLine);
+      } else {
+        for (const l of lines) {
+          const c = stripAllianceTag(l).replace(/[^a-zA-Z0-9_\s~'\-\.]/g, "").trim();
+          if (c.length >= 2 && c.length <= 30 && !NON_PLAYER_LABELS.test(c) && !/^\d+$/.test(c) && !/\b(ID|Power|Kills|State|Alliance)\b/i.test(c)) {
+            name = c;
+            break;
+          }
+        }
+      }
+
+      // Power: look for full number (e.g. 456,512,340) or M/B value (e.g. 456.5M / 1.3B)
+      let power = 0;
+      for (const l of lines) {
+        if (/kills/i.test(l)) continue;
+        const p = parsePowerStr(l);
+        if (p >= 50 && p <= 5000) { power = p; break; }
+      }
+
+      const fcMatch = text.match(/\bFC\s*(10|9|8|7|6|5)\b/i);
+      const fc = fcMatch ? `FC${fcMatch[1]}` : "";
+
+      if (gameId || name) {
+        results.push({
+          playerId: gameId,
+          name: name || (gameId ? `ID ${gameId}` : ""),
+          rank: "",
+          power,
+          fc,
+          tInf: ov.tInf || detInf,
+          tLan: ov.tLan || detLan,
+          tMm: ov.tMm || detMm,
+          hero: ""
+        });
+      }
+      continue;
+    }
+
     let detectedOption = null;
     const optMatch = text.match(/option\s*(\d)/i);
     if (optMatch) detectedOption = parseInt(optMatch[1], 10);
     const isHeroPoll = shotType === "poll" || (shotType === "auto" && !troopOverride && (detectedOption !== null || /voted members/i.test(text)));
     const hero = isHeroPoll ? (heroOverride || (detectedOption >= 1 && detectedOption <= 7 ? POLL_HEROES[detectedOption - 1] : "")) : "";
-
-    // Detect troop tiers mentioned in page text (e.g. "T12 Infantry", "T11 Marksman")
-    const detInf = /T12.*Inf|Inf.*T12/i.test(text) ? "T12" : /T11.*Inf|Inf.*T11/i.test(text) ? "T11" : "";
-    const detLan = /T12.*Lan|Lan.*T12/i.test(text) ? "T12" : /T11.*Lan|Lan.*T11/i.test(text) ? "T11" : "";
-    const detMm  = /T12.*Mark|Mark.*T12/i.test(text) ? "T12" : /T11.*Mark|Mark.*T11/i.test(text) ? "T11" : "";
 
     let currentRank = "";
     for (let li = 0; li < lines.length; li++) {
@@ -898,16 +1066,17 @@ async function analyzeWithOCR(files, shotType, heroOverride, troopOverride) {
         currentRank = rHead[1];
         continue;
       }
-      const pwrMatch = line.match(/([\d.]+)\s*([BM])\b/i);
+      const pwrMatch = line.match(/([\d.]+)\s*([BM])\b/i) || line.match(/\b(\d{1,3}(?:,\d{3}){2,3})\b/);
       if (pwrMatch && li > 0) {
         const power = parsePowerStr(pwrMatch[0]);
         if (power < 50 || power > 5000) continue;
-        const prevLine = lines[li - 1].replace(/\bR[1-5]\b/g, "").replace(/[^a-zA-Z0-9_\s~'\-\.]/g, "").trim();
+        const prevLine = stripAllianceTag(lines[li - 1]).replace(/[^a-zA-Z0-9_\s~'\-\.]/g, "").trim();
         const nextLine = lines[li + 1] || "";
         const fcMatch = (line + " " + nextLine).match(/\b(10|9|8|7|6|5)\b/);
         const fc = fcMatch ? `FC${fcMatch[1]}` : "";
-        if (prevLine && prevLine.length >= 2 && !/Online|minute|hour|day|Voted/i.test(prevLine)) {
+        if (prevLine && prevLine.length >= 2 && !NON_PLAYER_LABELS.test(prevLine) && !/Online|minute|hour|day|Voted|Gift/i.test(prevLine)) {
           results.push({
+            playerId: "",
             name: prevLine,
             rank: currentRank,
             power,
@@ -949,17 +1118,20 @@ document.getElementById("btnAnalyzeShots").addEventListener("click", async () =>
         raw = await analyzeWithOCR(uploadedFiles, shotType, heroOverride, troopOverride);
       }
 
-      // Deduplicate by lowercase name + hero
       const seen = new Set();
       extractedRows = [];
       for (const r of raw) {
-        const key = `${r.name.toLowerCase()}|${r.hero}|${r.tInf}|${r.tLan}|${r.tMm}`;
+        const cleanName = stripAllianceTag(r.name);
+        if (!r.playerId && (!cleanName || NON_PLAYER_LABELS.test(cleanName))) continue;
+        const key = `${r.playerId || cleanName.toLowerCase()}|${r.hero}|${r.tInf}|${r.tLan}|${r.tMm}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        const match = findMatchingPlayer(r.name);
+        // Match by Player ID FIRST, then by name
+        const match = findMatchingPlayer(cleanName, r.playerId);
         extractedRows.push({
           apply: true,
-          name: match ? match.name : r.name,
+          playerId: r.playerId || (match ? (match.playerId || "") : ""),
+          name: cleanName || (match ? match.name : ""),
           rank: r.rank || (match ? match.rank : "R3"),
           power: r.power || (match ? match.power : 0),
           fc: r.fc || (match ? match.fc : ""),
@@ -973,8 +1145,8 @@ document.getElementById("btnAnalyzeShots").addEventListener("click", async () =>
       }
 
       status.textContent = extractedRows.length
-        ? `Done! Extracted ${extractedRows.length} entries. Review below and click Apply.`
-        : "No player entries detected. Try Gemini Vision AI for higher accuracy on stylized fonts.";
+        ? `Done! Extracted ${extractedRows.length} ${extractedRows.length === 1 ? "player" : "entries"}. Review below and click Apply.`
+        : "No player entries detected. Try Gemini Vision AI for highest accuracy on stylized fonts.";
       renderImportPreview();
     } catch (err) {
       status.textContent = `Error: ${err.message}`;
@@ -1006,6 +1178,7 @@ function renderImportPreview() {
     <tr>
       <td class="c"><input type="checkbox" data-imp-idx="${i}" data-imp-field="apply" ${r.apply ? "checked" : ""} /></td>
       <td>${r.matchedId ? '<span class="tag tag-t11">UPDATE</span>' : '<span class="tag tag-yes">NEW</span>'}</td>
+      <td><input class="mini-input num" style="width:96px;" data-imp-idx="${i}" data-imp-field="playerId" value="${esc(r.playerId || "")}" placeholder="ID" /></td>
       <td><input class="mini-input" data-imp-idx="${i}" data-imp-field="name" value="${esc(r.name)}" /></td>
       <td>
         <select class="mini-select" data-imp-idx="${i}" data-imp-field="rank">
@@ -1049,9 +1222,16 @@ document.getElementById("btnApplyImport").addEventListener("click", () => {
     let addedCount = 0;
     const touched = [];
     for (const r of extractedRows) {
-      if (!r.apply || !r.name.trim()) continue;
-      const existing = r.matchedId ? players.find(p => p.id === r.matchedId) : findMatchingPlayer(r.name);
+      if (!r.apply || (!r.name.trim() && !r.playerId)) continue;
+      const existing = r.matchedId
+        ? players.find(p => p.id === r.matchedId)
+        : findMatchingPlayer(r.name, r.playerId);
       if (existing) {
+        if (r.playerId && !existing.playerId) existing.playerId = r.playerId.trim();
+        if (r.name && r.name.trim() && r.playerId && existing.playerId === r.playerId.trim()) {
+          // If matched by authoritative Player ID and player renamed in-game, update current name
+          existing.name = stripAllianceTag(r.name);
+        }
         if (r.rank) { existing.rank = r.rank; existing.rankTitle = RANK_META[r.rank]?.label || r.rank; }
         if (r.power > 0) existing.power = r.power;
         if (r.fc && fcNum(r.fc) >= fcNum(existing.fc)) existing.fc = r.fc;
@@ -1069,9 +1249,9 @@ document.getElementById("btnApplyImport").addEventListener("click", () => {
         if (r.hero) heroesObj[r.hero] = "Yes";
         const newRec = {
           id: Math.max(0, ...players.map(p => p.id)) + 1,
-          name: r.name.trim(),
+          name: stripAllianceTag(r.name),
           sheetName: "",
-          playerId: "",
+          playerId: (r.playerId || "").trim(),
           rank: r.rank || "R3",
           rankTitle: RANK_META[r.rank || "R3"]?.label || "R3",
           power: r.power || 0,
@@ -1091,7 +1271,7 @@ document.getElementById("btnApplyImport").addEventListener("click", () => {
     if (useLiveApi) {
       try {
         await apiFetch("admin/bulk", { method: "POST", body: JSON.stringify({ players: touched }) });
-        await syncFromLiveApi();
+        await syncFromLiveApi(true);
       } catch (err) {
         document.getElementById("impStatus").textContent = `Error saving live: ${err.message}`;
         return;
@@ -1156,7 +1336,19 @@ function loadPlayerIntoEditor(playerId) {
   document.querySelectorAll('input[name="edSlot"]').forEach(cb => {
     cb.checked = !!(p && p.svsSlots && p.svsSlots[cb.value] === "Yes");
   });
+  toggleEdSvsWrap();
 }
+
+function toggleEdSvsWrap() {
+  const isAvail = document.getElementById("edSvsStatus").value === "Available";
+  document.getElementById("edSvsWrap").classList.toggle("hidden", !isAvail);
+}
+document.getElementById("edSvsStatus").addEventListener("change", () => {
+  toggleEdSvsWrap();
+  if (document.getElementById("edSvsStatus").value !== "Available") {
+    document.querySelectorAll('input[name="edSlot"]').forEach(cb => { cb.checked = false; });
+  }
+});
 
 async function deletePlayerById(playerId) {
   const p = players.find(x => x.id === Number(playerId));
@@ -1639,6 +1831,23 @@ document.getElementById("selfPassForm").addEventListener("submit", async e => {
   openSelfEditStep(selfTargetPlayer);
 });
 
+function currentMonthIso() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function toggleSeSvsWrap() {
+  const isAvail = document.getElementById("seSvsStatus").value === "Available";
+  document.getElementById("seSvsWrap").classList.toggle("hidden", !isAvail);
+}
+
+document.getElementById("seSvsStatus").addEventListener("change", () => {
+  toggleSeSvsWrap();
+  if (document.getElementById("seSvsStatus").value !== "Available") {
+    document.querySelectorAll('input[name="seSlot"]').forEach(cb => { cb.checked = false; });
+  }
+});
+
 function openSelfEditStep(p) {
   document.getElementById("seSaveMsg").textContent = "";
   document.getElementById("selfEditBanner").innerHTML = `
@@ -1646,12 +1855,15 @@ function openSelfEditStep(p) {
       <span class="rank-badge rank-${esc(p.rank)}">${esc(p.rank)}</span>
       <strong style="margin-left:8px;font-size:15px;">${esc(p.name)}</strong>
     </div>
-    <span class="muted">ID: ${esc(p.playerId)} &middot; Personal Edit Mode</span>
+    <span class="muted">🔒 ID: ${esc(p.playerId)} &middot; Personal Edit Mode</span>
   `;
 
+  document.getElementById("seName").value = p.name || "";
+  document.getElementById("sePlayerIdLocked").value = p.playerId ? `🔒 ${p.playerId}` : "Not set";
   document.getElementById("sePower").value = p.power || "";
   document.getElementById("seFc").value = p.fc || "";
   document.getElementById("seSvsStatus").value = p.svsStatus || "";
+  document.getElementById("seSvsMonth").value = p.svsUpdatedMonth || currentMonthIso();
   document.getElementById("seTInf").value = p.tInf || "";
   document.getElementById("seTLan").value = p.tLan || "";
   document.getElementById("seTMm").value = p.tMm || "";
@@ -1668,6 +1880,7 @@ function openSelfEditStep(p) {
     `<label class="check-pill"><input type="checkbox" name="seSlot" value="${s}" ${(p.svsSlots || {})[s] === "Yes" ? "checked" : ""} /> ${s} UTC</label>`
   ).join("");
 
+  toggleSeSvsWrap();
   showSelfStep("Edit");
 }
 
@@ -1677,19 +1890,29 @@ document.getElementById("selfEditForm").addEventListener("submit", async e => {
   const p = players.find(x => x.id === selfTargetPlayer.id);
   if (!p) return;
 
+  const newName = document.getElementById("seName").value.trim();
+  if (newName.length < 2) {
+    alert("Nickname must be at least 2 characters.");
+    return;
+  }
+
+  const svsStatus = document.getElementById("seSvsStatus").value;
+  const svsUpdatedMonth = document.getElementById("seSvsMonth").value || currentMonthIso();
   const heroesObj = { ...(p.heroes || {}) };
   document.querySelectorAll('input[name="seHero"]').forEach(cb => {
     heroesObj[cb.value] = cb.checked ? "Yes" : "No";
   });
-  const slotsObj = { ...(p.svsSlots || {}) };
+  const slotsObj = {};
   document.querySelectorAll('input[name="seSlot"]').forEach(cb => {
-    slotsObj[cb.value] = cb.checked ? "Yes" : "No";
+    slotsObj[cb.value] = (svsStatus === "Available" && cb.checked) ? "Yes" : "No";
   });
 
   const updates = {
+    name: newName,
     power: parseFloat(document.getElementById("sePower").value) || p.power,
     fc: document.getElementById("seFc").value,
-    svsStatus: document.getElementById("seSvsStatus").value,
+    svsStatus,
+    svsUpdatedMonth,
     tInf: document.getElementById("seTInf").value,
     tLan: document.getElementById("seTLan").value,
     tMm: document.getElementById("seTMm").value,
@@ -1707,7 +1930,8 @@ document.getElementById("selfEditForm").addEventListener("submit", async e => {
         method: "POST",
         body: JSON.stringify({ playerIdNum: p.id, passcode: selfVerifiedPasscode, updates })
       });
-      await syncFromLiveApi();
+      await syncFromLiveApi(true);
+      selfTargetPlayer = players.find(x => x.id === p.id) || selfTargetPlayer;
       document.getElementById("seSaveMsg").textContent = "✓ Updated live for the whole alliance!";
     } catch (ex) {
       alert("Update failed: " + ex.message);
@@ -1759,15 +1983,15 @@ function saveLocalSuggestions() {
   localStorage.setItem(SUGGESTIONS_STORAGE_KEY, JSON.stringify(suggestions));
 }
 
-function getUpvotedSet() {
-  try { return new Set(JSON.parse(localStorage.getItem(UPVOTED_STORAGE_KEY) || "[]").map(Number)); }
-  catch (e) { return new Set(); }
+function getSugVotesMap() {
+  try { return JSON.parse(localStorage.getItem(VOTED_SUG_STORAGE_KEY) || "{}"); }
+  catch (e) { return {}; }
 }
 
-function markUpvoted(id) {
-  const s = getUpvotedSet();
-  s.add(Number(id));
-  localStorage.setItem(UPVOTED_STORAGE_KEY, JSON.stringify([...s]));
+function markSugVote(id, dir) {
+  const m = getSugVotesMap();
+  m[String(id)] = dir;
+  localStorage.setItem(VOTED_SUG_STORAGE_KEY, JSON.stringify(m));
 }
 
 async function syncSuggestions() {
@@ -1793,20 +2017,12 @@ function fmtSugDate(dt) {
 }
 
 function renderSuggestions() {
-  const dl = document.getElementById("allianceNamesList");
-  if (dl && !dl.children.length) {
-    dl.innerHTML = [...players]
-      .sort((a, b) => a.name.localeCompare(b.name))
-      .map(p => `<option value="${esc(p.name)}"></option>`)
-      .join("");
-  }
-
   const list = activeSugFilter === "ALL"
     ? suggestions
     : suggestions.filter(s => (s.status || "Open") === activeSugFilter);
 
   document.getElementById("sugCountMeta").textContent = `${list.length} ${list.length === 1 ? "suggestion" : "suggestions"}`;
-  const upvoted = getUpvotedSet();
+  const votesMap = getSugVotesMap();
 
   const container = document.getElementById("sugList");
   if (!list.length) {
@@ -1817,12 +2033,12 @@ function renderSuggestions() {
   container.innerHTML = list.map(s => {
     const isAnon = !!s.is_anonymous || s.author === "Anonymous";
     const status = s.status || "Open";
-    const hasVoted = upvoted.has(Number(s.id));
+    const myVote = votesMap[String(s.id)] || "";
     return `
       <div class="sug-card">
         <div class="sug-card-head">
           <div class="sug-author-wrap">
-            <span class="sug-author ${isAnon ? "anon" : ""}">${isAnon ? "🕵️ Anonymous" : "👤 " + esc(s.author)}</span>
+            <span class="sug-author ${isAnon ? "anon" : ""}">${isAnon ? "🕵️ Anonymous" : "✅ " + esc(s.author)}</span>
             <span class="tag">${esc(s.category || "General")}</span>
             <span class="tag sug-status-${esc(status)}">${esc(status)}</span>
           </div>
@@ -1830,9 +2046,14 @@ function renderSuggestions() {
         </div>
         <div class="sug-message">${esc(s.message)}</div>
         <div class="sug-card-foot">
-          <button type="button" class="sug-upvote-btn ${hasVoted ? "voted" : ""}" data-sug-upvote="${s.id}" ${hasVoted ? "disabled" : ""}>
-            👍 ${hasVoted ? "Upvoted" : "Upvote"} (${Number(s.upvotes) || 0})
-          </button>
+          <div class="sug-vote-group">
+            <button type="button" class="sug-upvote-btn ${myVote === "up" ? "voted" : ""}" data-sug-vote="up" data-sug-id="${s.id}" ${myVote ? "disabled" : ""}>
+              👍 ${Number(s.upvotes) || 0}
+            </button>
+            <button type="button" class="sug-upvote-btn ${myVote === "down" ? "voted-down" : ""}" data-sug-vote="down" data-sug-id="${s.id}" ${myVote ? "disabled" : ""}>
+              👎 ${Number(s.downvotes) || 0}
+            </button>
+          </div>
           ${isUnlocked ? `
             <div class="sug-admin-bar">
               <select class="mini-select" data-sug-status="${s.id}" title="Update status">
@@ -1848,9 +2069,9 @@ function renderSuggestions() {
 }
 
 document.getElementById("sugAnonymous").addEventListener("change", e => {
-  const wrap = document.getElementById("sugNickWrap");
-  wrap.classList.toggle("hidden", e.target.checked);
-  if (!e.target.checked) document.getElementById("sugNickname").focus();
+  const row = document.getElementById("sugVerifyRow");
+  row.classList.toggle("hidden", e.target.checked);
+  if (!e.target.checked) document.getElementById("sugGameId").focus();
 });
 
 document.getElementById("sugFilterPills").addEventListener("click", e => {
@@ -1864,7 +2085,8 @@ document.getElementById("sugFilterPills").addEventListener("click", e => {
 document.getElementById("sugForm").addEventListener("submit", async e => {
   e.preventDefault();
   const isAnonymous = document.getElementById("sugAnonymous").checked;
-  const author = isAnonymous ? "Anonymous" : (document.getElementById("sugNickname").value.trim() || "Anonymous");
+  const gameId = document.getElementById("sugGameId").value.trim();
+  const passcode = document.getElementById("sugPasscode").value.trim();
   const category = document.getElementById("sugCategory").value;
   const message = document.getElementById("sugMessage").value.trim();
   const msgEl = document.getElementById("sugStatusMsg");
@@ -1872,6 +2094,10 @@ document.getElementById("sugForm").addEventListener("submit", async e => {
 
   if (message.length < 3) {
     msgEl.textContent = "Please write at least 3 characters.";
+    return;
+  }
+  if (!isAnonymous && (!gameId || !passcode)) {
+    msgEl.textContent = "Enter your Player ID and personal passcode (or check Post anonymously).";
     return;
   }
 
@@ -1882,10 +2108,20 @@ document.getElementById("sugForm").addEventListener("submit", async e => {
     if (useLiveApi) {
       await apiFetch("suggestions", {
         method: "POST",
-        body: JSON.stringify({ author, isAnonymous, category, message })
+        body: JSON.stringify({ isAnonymous, gameId, passcode, category, message })
       });
       await syncSuggestions();
     } else {
+      let author = "Anonymous";
+      if (!isAnonymous) {
+        const matched = players.find(p => p.playerId && String(p.playerId).trim() === gameId);
+        if (!matched) throw new Error(`Player ID ${gameId} not found.`);
+        const passMap = loadPasscodes();
+        const existingHash = passMap[String(matched.id)];
+        if (!existingHash) throw new Error(`Set a personal passcode in "Update My Info" first.`);
+        if ((await hashPasscode(matched.id, passcode)) !== existingHash) throw new Error("Incorrect personal passcode.");
+        author = matched.name;
+      }
       suggestions.unshift({
         id: Math.max(0, ...suggestions.map(x => Number(x.id) || 0)) + 1,
         author,
@@ -1894,12 +2130,14 @@ document.getElementById("sugForm").addEventListener("submit", async e => {
         message,
         status: "Open",
         upvotes: 0,
+        downvotes: 0,
         created_at: new Date().toISOString()
       });
       saveLocalSuggestions();
       renderSuggestions();
     }
     document.getElementById("sugMessage").value = "";
+    document.getElementById("sugPasscode").value = "";
     msgEl.textContent = "✓ Suggestion posted!";
   } catch (err) {
     msgEl.textContent = "Error: " + err.message;
@@ -1909,19 +2147,27 @@ document.getElementById("sugForm").addEventListener("submit", async e => {
 });
 
 document.getElementById("sugList").addEventListener("click", async e => {
-  const upBtn = e.target.closest("[data-sug-upvote]");
-  if (upBtn) {
-    const id = Number(upBtn.dataset.sugUpvote);
-    if (getUpvotedSet().has(id)) return;
-    markUpvoted(id);
+  const vBtn = e.target.closest("[data-sug-vote]");
+  if (vBtn) {
+    const id = Number(vBtn.dataset.sugId);
+    const dir = vBtn.dataset.sugVote;
+    const votesMap = getSugVotesMap();
+    if (votesMap[String(id)]) return;
+    markSugVote(id, dir);
     if (useLiveApi) {
       try {
-        await apiFetch(`suggestions/${id}/upvote`, { method: "POST" });
+        await apiFetch(`suggestions/${id}/vote`, {
+          method: "POST",
+          body: JSON.stringify({ dir })
+        });
         await syncSuggestions();
       } catch (err) {}
     } else {
       const item = suggestions.find(s => Number(s.id) === id);
-      if (item) item.upvotes = (Number(item.upvotes) || 0) + 1;
+      if (item) {
+        if (dir === "down") item.downvotes = (Number(item.downvotes) || 0) + 1;
+        else item.upvotes = (Number(item.upvotes) || 0) + 1;
+      }
       saveLocalSuggestions();
       renderSuggestions();
     }
@@ -1973,8 +2219,18 @@ document.getElementById("sugList").addEventListener("change", e => {
 /* ---------- INIT ---------- */
 function initDropdowns() {
   const fHero = document.getElementById("fHero");
+  const curHero = fHero.value;
   fHero.innerHTML = `<option value="">Any Hero (MAX)</option>` +
     ALL_HEROES.map(h => `<option value="${esc(h)}">${esc(h)}</option>`).join("");
+  if (curHero) fHero.value = curHero;
+
+  const impHero = document.getElementById("impHeroOverride");
+  if (impHero) {
+    const curImp = impHero.value;
+    impHero.innerHTML = `<option value="">Auto from Option 1–7</option>` +
+      ALL_HEROES.map(h => `<option value="${esc(h)}">${esc(h)}</option>`).join("");
+    if (curImp) impHero.value = curImp;
+  }
 }
 
 function renderAll() {
@@ -1988,7 +2244,7 @@ function renderAll() {
   populateEditorControls();
 }
 
-initDropdowns();
+rebuildHeroList();
 updateLockUI();
 renderAll();
 syncFromLiveApi();
