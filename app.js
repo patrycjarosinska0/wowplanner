@@ -839,10 +839,14 @@ function fileToBase64(file) {
 const NON_PLAYER_LABELS = /^(gift\s*showcase|chief\s*profile|chief\s*gear|hero\s*gear|island|pets?|likes?|kills?|alliance|power|furnace|state|voted\s*members|alliance\s*members|personal\s*info|troops?|arena|online|offline|da\s*(bosses|grunts|fodder|forgot)|copy|share|more)$/i;
 
 function stripAllianceTag(name) {
-  return String(name || "")
-    .replace(/^\s*\[[^\]]{1,8}\]\s*/g, "")
-    .replace(/\bR[1-5]\b/g, "")
-    .trim();
+  let s = String(name || "").trim();
+  // Rule: [WoW] (or any [TAG]) is the alliance tag — keep ONLY what comes AFTER it on the same line
+  const tagIdx = s.search(/\[[^\]]{1,8}\]/);
+  if (tagIdx >= 0) {
+    const closeIdx = s.indexOf("]", tagIdx);
+    if (closeIdx >= 0) s = s.slice(closeIdx + 1);
+  }
+  return s.replace(/\bR[1-5]\b/g, "").trim();
 }
 
 function findMatchingPlayer(name, gameId = "") {
@@ -876,25 +880,29 @@ function findMatchingPlayer(name, gameId = "") {
 
 function parsePowerStr(raw) {
   const s = String(raw || "").trim();
-  // Match abbreviated M or B (e.g., "456.5M", "1.3B")
-  const m = s.match(/([\d.]+)\s*([BM])\b/i);
-  if (m) {
-    const val = parseFloat(m[1]);
-    return m[2].toUpperCase() === "B" ? Math.round(val * 1000 * 10) / 10 : val;
+  // Match billions (e.g. "1.2B", "1.3B", "1B") -> convert to millions
+  const bMatch = s.match(/(\d+(?:\.\d+)?)\s*B\b/i);
+  if (bMatch) {
+    return Math.round(parseFloat(bMatch[1]) * 1000 * 10) / 10;
   }
-  // Match full comma-separated or raw integer power on Chief Profile (e.g., "456,512,340" -> 456.5M)
+  // Match millions (e.g. "911.8M", "707M", "7.3M", "123.4M")
+  const mMatch = s.match(/(\d+(?:\.\d+)?)\s*M\b/i);
+  if (mMatch) {
+    return Math.round(parseFloat(mMatch[1]) * 10) / 10;
+  }
+  // Match full comma-separated power on Chief Profile (e.g. "456,512,340" -> 456.5M)
   const full = s.match(/\b(\d{1,3}(?:,\d{3}){2,3})\b/);
   if (full) {
     const n = parseInt(full[1].replace(/,/g, ""), 10);
-    if (n >= 10_000_000 && n <= 9_999_999_999) {
+    if (n >= 1_000_000 && n <= 9_999_999_999) {
       return Math.round((n / 1_000_000) * 10) / 10;
     }
   }
-  // Match plain decimal million near fist icon (e.g., "456.5")
-  const dec = s.match(/\b(\d{2,4}\.\d)\b/);
+  // Match plain decimal million near fist icon (e.g. "456.5")
+  const dec = s.match(/\b(\d{1,4}\.\d)\b/);
   if (dec) {
     const v = parseFloat(dec[1]);
-    if (v >= 50 && v <= 5000) return v;
+    if (v >= 0.5 && v <= 5000) return v;
   }
   return 0;
 }
@@ -927,11 +935,12 @@ async function analyzeWithGemini(files, apiKey, shotType, heroOverride, troopOve
     const prompt = `Extract Whiteout Survival player data from this screenshot as strict JSON:
 {"screenType":"profile|roster|poll|troops","pollOption":null_or_1_to_7,"players":[{"playerId":"digits_or_empty","name":"string","rank":"R5|R4|R3|R2|R1|","powerM":number_in_millions,"fc":"FC10|FC9|...","tInf":"T12|T11|None|","tLan":"T12|T11|None|","tMm":"T12|T11|None|"}]}
 CRITICAL RULES:
-1. If this is a Chief Profile screen (shows "Gift Showcase", "Chief Gear", "ID:", "Kills", etc.), there is ONLY ONE player on the entire screenshot. NEVER treat "Gift Showcase" or any UI label as a player!
-2. Strip any alliance tag like "[WoW]" from the player's name (e.g. "[WoW] Cruciatum ϟ" -> "Cruciatum ϟ").
-3. Power is shown next to a fist icon: convert B to millions (1.3B = 1300), M stays in millions (456.5M = 456.5), and full numbers like 456,512,340 convert to millions (456.5).
-4. Always extract numeric playerId (e.g. "247594373") if visible next to "ID:".
-5. If poll screen says "selected option N", set pollOption to N.
+1. If this is an Alliance Members 2-column grid screenshot, extract EVERY player card separately (both left and right columns). Assign the section rank banner above them (e.g. "R4 Da Bosses" -> rank "R4", "R3 Da Grunts" -> "R3", "R2 Da Fodder" -> "R2", "R1 Da Forgot" -> "R1", "R5" -> "R5") to every player below that banner until the next rank banner.
+2. If this is a Chief Profile screen (shows "Gift Showcase", "Chief Gear", "ID:", "Kills", etc.), there is ONLY ONE player on the entire screenshot. NEVER treat "Gift Showcase" or any UI label as a player!
+3. Alliance tags like "[WoW]" are NOT part of the name — extract ONLY what comes AFTER "[WoW]" on the same line (e.g. "[WoW] Cruciatum ϟ" -> "Cruciatum ϟ").
+4. Power is shown next to a fist icon: billions convert to millions ("1.2B" = 1200, "1.3B" = 1300, "1B" = 1000), millions stay as numbers ("911.8M" = 911.8, "707M" = 707, "7.3M" = 7.3), full numbers like "456,512,340" convert to 456.5.
+5. Read the Furnace Level badge (e.g. golden 10 -> "FC10", orange 9 -> "FC9", purple 8 -> "FC8", etc.).
+6. Always extract numeric playerId if visible next to "ID:".
 Return ONLY valid JSON.`;
 
     const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
@@ -986,6 +995,88 @@ async function loadTesseract() {
   });
 }
 
+function loadImageFromFile(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = URL.createObjectURL(file);
+  });
+}
+
+function cropCanvasDataUrl(img, xFrac, yFrac, wFrac, hFrac) {
+  const c = document.createElement("canvas");
+  const sx = Math.floor(img.naturalWidth * xFrac);
+  const sy = Math.floor(img.naturalHeight * yFrac);
+  const sw = Math.floor(img.naturalWidth * wFrac);
+  const sh = Math.floor(img.naturalHeight * hFrac);
+  c.width = sw;
+  c.height = sh;
+  const ctx = c.getContext("2d");
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+  return c.toDataURL("image/png");
+}
+
+function detectRankFromLine(line) {
+  const m = String(line || "").match(/\b(R[1-5])\b/i);
+  if (m && /Bosses|Grunts|Fodder|Forgot|Leader|\d+\/\d+/i.test(line)) {
+    return m[1].toUpperCase();
+  }
+  return "";
+}
+
+function parseColumnLines(lines, defaultRank, hero, ov, detInf, detLan, detMm) {
+  const found = [];
+  let currentRank = defaultRank || "";
+
+  for (let li = 0; li < lines.length; li++) {
+    const line = lines[li];
+    const rDetected = detectRankFromLine(line);
+    if (rDetected) {
+      currentRank = rDetected;
+      continue;
+    }
+
+    const pwrMatch = line.match(/(\d+(?:\.\d+)?)\s*([BM])\b/i);
+    if (pwrMatch && li > 0) {
+      const power = parsePowerStr(pwrMatch[0]);
+      if (power < 0.5 || power > 5000) continue;
+
+      // Look 1-2 lines above for the player name (skipping "Online", "hour(s) ago", etc.)
+      let nameCandidate = "";
+      for (let back = 1; back <= 2 && li - back >= 0; back++) {
+        const rawPrev = lines[li - back];
+        if (/Online|minute|hour|day|ago|Voted|Bosses|Grunts|Fodder|Forgot|Members|Search/i.test(rawPrev)) continue;
+        if (/\d+(?:\.\d+)?\s*[BM]\b/i.test(rawPrev)) break;
+        const cleaned = stripAllianceTag(rawPrev).replace(/^[^a-zA-Z0-9~_@]+/, "").trim();
+        if (cleaned.length >= 2 && !NON_PLAYER_LABELS.test(cleaned)) {
+          nameCandidate = cleaned;
+          break;
+        }
+      }
+      if (!nameCandidate) continue;
+
+      // Look on same line or next line for Furnace Level (10, 9, 8, 7, 6, 5)
+      const nextLine = lines[li + 1] || "";
+      const fcMatch = (nextLine + " " + line).match(/\b(?:FC\s*)?(10|9|8|7|6|5)\b/i);
+      const fc = fcMatch ? `FC${fcMatch[1]}` : "";
+
+      found.push({
+        playerId: "",
+        name: nameCandidate,
+        rank: currentRank,
+        power,
+        fc,
+        tInf: ov.tInf || detInf,
+        tLan: ov.tLan || detLan,
+        tMm: ov.tMm || detMm,
+        hero
+      });
+    }
+  }
+  return found;
+}
+
 async function analyzeWithOCR(files, shotType, heroOverride, troopOverride) {
   const status = document.getElementById("impStatus");
   status.textContent = "Loading built-in OCR engine...";
@@ -994,8 +1085,9 @@ async function analyzeWithOCR(files, shotType, heroOverride, troopOverride) {
   const ov = applyTroopOverrideObj(troopOverride);
 
   for (let i = 0; i < files.length; i++) {
-    status.textContent = `Scanning screenshot ${i + 1} of ${files.length} with OCR...`;
-    const { data: { text } } = await Tesseract.recognize(files[i], "eng");
+    status.textContent = `Scanning screenshot ${i + 1} of ${files.length} (full header + 2-column split)...`;
+    const fullRes = await Tesseract.recognize(files[i], "eng");
+    const text = fullRes.data.text || "";
     const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
 
     const isProfile = shotType === "profile" ||
@@ -1010,9 +1102,8 @@ async function analyzeWithOCR(files, shotType, heroOverride, troopOverride) {
       const idMatch = text.match(/\bID\s*[:#]?\s*(\d{7,11})\b/i) || text.match(/\b(\d{8,10})\b/);
       const gameId = idMatch ? idMatch[1] : "";
 
-      // Prefer name line with alliance tag like [WoW] Cruciatum
       let name = "";
-      const tagLine = lines.find(l => /\[[^\]]{2,6}\]\s*\S+/.test(l) && !NON_PLAYER_LABELS.test(stripAllianceTag(l)));
+      const tagLine = lines.find(l => /\[[^\]]{1,8}\]\s*\S+/.test(l) && !NON_PLAYER_LABELS.test(stripAllianceTag(l)));
       if (tagLine) {
         name = stripAllianceTag(tagLine);
       } else {
@@ -1025,12 +1116,11 @@ async function analyzeWithOCR(files, shotType, heroOverride, troopOverride) {
         }
       }
 
-      // Power: look for full number (e.g. 456,512,340) or M/B value (e.g. 456.5M / 1.3B)
       let power = 0;
       for (const l of lines) {
         if (/kills/i.test(l)) continue;
         const p = parsePowerStr(l);
-        if (p >= 50 && p <= 5000) { power = p; break; }
+        if (p >= 0.5 && p <= 5000) { power = p; break; }
       }
 
       const fcMatch = text.match(/\bFC\s*(10|9|8|7|6|5)\b/i);
@@ -1052,45 +1142,53 @@ async function analyzeWithOCR(files, shotType, heroOverride, troopOverride) {
       continue;
     }
 
+    // 2-Column Roster or Alliance Poll screenshot -> split left & right columns cleanly!
     let detectedOption = null;
     const optMatch = text.match(/option\s*(\d)/i);
     if (optMatch) detectedOption = parseInt(optMatch[1], 10);
     const isHeroPoll = shotType === "poll" || (shotType === "auto" && !troopOverride && (detectedOption !== null || /voted members/i.test(text)));
     const hero = isHeroPoll ? (heroOverride || (detectedOption >= 1 && detectedOption <= 7 ? POLL_HEROES[detectedOption - 1] : "")) : "";
 
-    let currentRank = "";
-    for (let li = 0; li < lines.length; li++) {
-      const line = lines[li];
-      const rHead = line.match(/\b(R[1-5])\b/);
-      if (rHead && /Bosses|Grunts|Fodder|Forgot|Leader/i.test(line)) {
-        currentRank = rHead[1];
-        continue;
-      }
-      const pwrMatch = line.match(/([\d.]+)\s*([BM])\b/i) || line.match(/\b(\d{1,3}(?:,\d{3}){2,3})\b/);
-      if (pwrMatch && li > 0) {
-        const power = parsePowerStr(pwrMatch[0]);
-        if (power < 50 || power > 5000) continue;
-        const prevLine = stripAllianceTag(lines[li - 1]).replace(/[^a-zA-Z0-9_\s~'\-\.]/g, "").trim();
-        const nextLine = lines[li + 1] || "";
-        const fcMatch = (line + " " + nextLine).match(/\b(10|9|8|7|6|5)\b/);
-        const fc = fcMatch ? `FC${fcMatch[1]}` : "";
-        if (prevLine && prevLine.length >= 2 && !NON_PLAYER_LABELS.test(prevLine) && !/Online|minute|hour|day|Voted|Gift/i.test(prevLine)) {
-          results.push({
-            playerId: "",
-            name: prevLine,
-            rank: currentRank,
-            power,
-            fc,
-            tInf: ov.tInf || detInf,
-            tLan: ov.tLan || detLan,
-            tMm: ov.tMm || detMm,
-            hero
-          });
-        }
-      }
+    // Find top rank banner from full-width scan (e.g., "R4 Da Bosses")
+    let topBannerRank = "";
+    for (const l of lines) {
+      const r = detectRankFromLine(l);
+      if (r) { topBannerRank = r; break; }
     }
+
+    const img = await loadImageFromFile(files[i]);
+    // Crop Left column (text area of left cards) and Right column (text area of right cards)
+    const leftUrl  = cropCanvasDataUrl(img, 0.0, 0.14, 0.50, 0.86);
+    const rightUrl = cropCanvasDataUrl(img, 0.50, 0.14, 0.50, 0.86);
+
+    const [leftRes, rightRes] = await Promise.all([
+      Tesseract.recognize(leftUrl, "eng"),
+      Tesseract.recognize(rightUrl, "eng")
+    ]);
+
+    const leftLines  = (leftRes.data.text || "").split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const rightLines = (rightRes.data.text || "").split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+
+    results.push(...parseColumnLines(leftLines, topBannerRank, hero, ov, detInf, detLan, detMm));
+    results.push(...parseColumnLines(rightLines, topBannerRank, hero, ov, detInf, detLan, detMm));
   }
   return results;
+}
+
+function computeRowDiff(r, match) {
+  if (!match) return ["New player"];
+  const diffs = [];
+  if (r.playerId && !match.playerId) diffs.push(`+ID ${r.playerId}`);
+  if (r.rank && r.rank !== match.rank) diffs.push(`Rank ${match.rank}→${r.rank}`);
+  if (r.power > 0 && Math.abs((r.power || 0) - (match.power || 0)) >= 0.1) {
+    diffs.push(`Power ${fmtPower(match.power)}→${fmtPower(r.power)}`);
+  }
+  if (r.fc && fcNum(r.fc) > fcNum(match.fc)) diffs.push(`FC ${match.fc || "—"}→${r.fc}`);
+  if (r.tInf && troopRankVal(r.tInf) > troopRankVal(match.tInf)) diffs.push(`Inf ${r.tInf}`);
+  if (r.tLan && troopRankVal(r.tLan) > troopRankVal(match.tLan)) diffs.push(`Lan ${r.tLan}`);
+  if (r.tMm  && troopRankVal(r.tMm)  > troopRankVal(match.tMm))  diffs.push(`MM ${r.tMm}`);
+  if (r.hero && (match.heroes || {})[r.hero] !== "Yes") diffs.push(`+${r.hero} MAX`);
+  return diffs;
 }
 
 document.getElementById("btnAnalyzeShots").addEventListener("click", async () => {
@@ -1123,15 +1221,15 @@ document.getElementById("btnAnalyzeShots").addEventListener("click", async () =>
       for (const r of raw) {
         const cleanName = stripAllianceTag(r.name);
         if (!r.playerId && (!cleanName || NON_PLAYER_LABELS.test(cleanName))) continue;
-        const key = `${r.playerId || cleanName.toLowerCase()}|${r.hero}|${r.tInf}|${r.tLan}|${r.tMm}`;
+        const match = findMatchingPlayer(cleanName, r.playerId);
+        const key = `${match ? "id:" + match.id : (r.playerId || cleanName.toLowerCase())}|${r.hero}|${r.tInf}|${r.tLan}|${r.tMm}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        // Match by Player ID FIRST, then by name
-        const match = findMatchingPlayer(cleanName, r.playerId);
-        extractedRows.push({
-          apply: true,
+
+        const rowObj = {
           playerId: r.playerId || (match ? (match.playerId || "") : ""),
-          name: cleanName || (match ? match.name : ""),
+          name: match ? match.name : cleanName,
+          rawName: cleanName,
           rank: r.rank || (match ? match.rank : "R3"),
           power: r.power || (match ? match.power : 0),
           fc: r.fc || (match ? match.fc : ""),
@@ -1141,11 +1239,17 @@ document.getElementById("btnAnalyzeShots").addEventListener("click", async () =>
           hero: r.hero || "",
           matchedId: match ? match.id : null,
           matchedName: match ? match.name : null
-        });
+        };
+        const diffs = computeRowDiff(rowObj, match);
+        rowObj.diffs = diffs;
+        // Only auto-check rows that actually have NEW or CHANGED info!
+        rowObj.apply = diffs.length > 0;
+        extractedRows.push(rowObj);
       }
 
+      const changedCount = extractedRows.filter(x => x.diffs.length > 0).length;
       status.textContent = extractedRows.length
-        ? `Done! Extracted ${extractedRows.length} ${extractedRows.length === 1 ? "player" : "entries"}. Review below and click Apply.`
+        ? `Done! Found ${extractedRows.length} player(s) — ${changedCount} with new/updated info. Review below and click Apply.`
         : "No player entries detected. Try Gemini Vision AI for highest accuracy on stylized fonts.";
       renderImportPreview();
     } catch (err) {
@@ -1163,9 +1267,11 @@ function renderImportPreview() {
     return;
   }
   panel.classList.remove("hidden");
-  const updates = extractedRows.filter(r => r.matchedId).length;
-  const adds = extractedRows.length - updates;
-  document.getElementById("impPreviewSummary").textContent = `${updates} existing player update(s) · ${adds} new player(s). Edit any field before applying.`;
+  const updates = extractedRows.filter(r => r.matchedId && r.diffs.length > 0).length;
+  const unchanged = extractedRows.filter(r => r.matchedId && r.diffs.length === 0).length;
+  const adds = extractedRows.filter(r => !r.matchedId).length;
+  document.getElementById("impPreviewSummary").textContent =
+    `${updates} update(s) · ${adds} new player(s) · ${unchanged} already up-to-date (unchecked). Only checked changes will be applied.`;
 
   const tierSelect = (i, field, val) => `
     <select class="mini-select" data-imp-idx="${i}" data-imp-field="${field}">
@@ -1174,36 +1280,46 @@ function renderImportPreview() {
     </select>
   `;
 
-  document.getElementById("impPreviewTbody").innerHTML = extractedRows.map((r, i) => `
-    <tr>
-      <td class="c"><input type="checkbox" data-imp-idx="${i}" data-imp-field="apply" ${r.apply ? "checked" : ""} /></td>
-      <td>${r.matchedId ? '<span class="tag tag-t11">UPDATE</span>' : '<span class="tag tag-yes">NEW</span>'}</td>
-      <td><input class="mini-input num" style="width:96px;" data-imp-idx="${i}" data-imp-field="playerId" value="${esc(r.playerId || "")}" placeholder="ID" /></td>
-      <td><input class="mini-input" data-imp-idx="${i}" data-imp-field="name" value="${esc(r.name)}" /></td>
-      <td>
-        <select class="mini-select" data-imp-idx="${i}" data-imp-field="rank">
-          ${["R5","R4","R3","R2","R1","Sheet"].map(rk => `<option value="${rk}" ${r.rank === rk ? "selected" : ""}>${rk}</option>`).join("")}
-        </select>
-      </td>
-      <td><input type="number" step="0.1" class="mini-input num" data-imp-idx="${i}" data-imp-field="power" value="${r.power || ""}" /></td>
-      <td>
-        <select class="mini-select" data-imp-idx="${i}" data-imp-field="fc">
-          <option value="">—</option>
-          ${["FC10","FC9","FC8","FC7","FC6","FC5"].map(f => `<option value="${f}" ${r.fc === f ? "selected" : ""}>${f}</option>`).join("")}
-        </select>
-      </td>
-      <td>${tierSelect(i, "tInf", r.tInf)}</td>
-      <td>${tierSelect(i, "tLan", r.tLan)}</td>
-      <td>${tierSelect(i, "tMm", r.tMm)}</td>
-      <td>
-        <select class="mini-select" data-imp-idx="${i}" data-imp-field="hero">
-          <option value="">—</option>
-          ${ALL_HEROES.map(h => `<option value="${esc(h)}" ${r.hero === h ? "selected" : ""}>${esc(h)}</option>`).join("")}
-        </select>
-      </td>
-      <td class="muted">${r.matchedName ? esc(r.matchedName) : "Will add as new"}</td>
-    </tr>
-  `).join("");
+  document.getElementById("impPreviewTbody").innerHTML = extractedRows.map((r, i) => {
+    const statusBadge = !r.matchedId
+      ? '<span class="tag tag-yes">NEW</span>'
+      : r.diffs.length > 0
+      ? '<span class="tag tag-t11">UPDATE</span>'
+      : '<span class="tag">UP TO DATE</span>';
+    const diffText = r.diffs.length
+      ? r.diffs.map(d => `<span class="tag tag-t12" style="margin:1px 2px;">${esc(d)}</span>`).join("")
+      : '<span class="muted">No changes</span>';
+    return `
+      <tr style="${r.diffs.length === 0 ? "opacity:0.55;" : ""}">
+        <td class="c"><input type="checkbox" data-imp-idx="${i}" data-imp-field="apply" ${r.apply ? "checked" : ""} /></td>
+        <td>${statusBadge}</td>
+        <td>${diffText}</td>
+        <td><input class="mini-input num" style="width:96px;" data-imp-idx="${i}" data-imp-field="playerId" value="${esc(r.playerId || "")}" placeholder="ID" /></td>
+        <td><input class="mini-input" data-imp-idx="${i}" data-imp-field="name" value="${esc(r.name)}" /></td>
+        <td>
+          <select class="mini-select" data-imp-idx="${i}" data-imp-field="rank">
+            ${["R5","R4","R3","R2","R1","Sheet"].map(rk => `<option value="${rk}" ${r.rank === rk ? "selected" : ""}>${rk}</option>`).join("")}
+          </select>
+        </td>
+        <td><input type="number" step="0.1" class="mini-input num" data-imp-idx="${i}" data-imp-field="power" value="${r.power || ""}" /></td>
+        <td>
+          <select class="mini-select" data-imp-idx="${i}" data-imp-field="fc">
+            <option value="">—</option>
+            ${["FC10","FC9","FC8","FC7","FC6","FC5"].map(f => `<option value="${f}" ${r.fc === f ? "selected" : ""}>${f}</option>`).join("")}
+          </select>
+        </td>
+        <td>${tierSelect(i, "tInf", r.tInf)}</td>
+        <td>${tierSelect(i, "tLan", r.tLan)}</td>
+        <td>${tierSelect(i, "tMm", r.tMm)}</td>
+        <td>
+          <select class="mini-select" data-imp-idx="${i}" data-imp-field="hero">
+            <option value="">—</option>
+            ${ALL_HEROES.map(h => `<option value="${esc(h)}" ${r.hero === h ? "selected" : ""}>${esc(h)}</option>`).join("")}
+          </select>
+        </td>
+      </tr>
+    `;
+  }).join("");
 }
 
 document.getElementById("impPreviewTbody").addEventListener("input", e => {
