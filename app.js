@@ -1105,7 +1105,7 @@ CRITICAL RULES:
 2. If this is a Chief Profile screen (shows "Gift Showcase", "Chief Gear", "ID:", "Kills", etc.), there is ONLY ONE player on the entire screenshot. NEVER treat "Gift Showcase" or any UI label as a player!
 3. Alliance tags like "[WoW]" are NOT part of the name — extract ONLY what comes AFTER "[WoW]" on the same line (e.g. "[WoW] Cruciatum ϟ" -> "Cruciatum ϟ").
 4. NEVER translate, romanize, or invent characters in player names. Copy every player name verbatim in its exact original script (Korean Hangul, Japanese, Chinese, Arabic, Cyrillic, Latin, symbols, etc.). If a name is in Korean, keep it in Korean.
-5. Power is shown next to a fist icon: billions convert to millions ("1.2B" = 1200, "1.3B" = 1300, "1B" = 1000), millions stay as numbers ("911.8M" = 911.8, "707M" = 707, "7.3M" = 7.3), full numbers like "456,512,340" convert to 456.5.
+5. Power is shown next to a fist icon or under the "Power" label: billions convert to millions ("1.2B" = 1200, "1.3B" = 1300, "1B" = 1000), millions stay as numbers ("911.8M" = 911.8, "707M" = 707, "7.3M" = 7.3), full numbers like "456,512,340" convert to 456.5. CRITICAL: NEVER confuse "Kills" (sword/skull icon or under the "Kills" label) with Power — completely ignore Kills and extract ONLY Power.
 6. Read the Furnace Level badge (e.g. golden 10 -> "FC10", orange 9 -> "FC9", purple 8 -> "FC8", etc.).
 7. Always extract numeric playerId if visible next to "ID:".
 Return ONLY valid JSON.`;
@@ -1226,6 +1226,7 @@ function parseColumnLines(lines, defaultRank, hero, ov, detInf, detLan, detMm) {
       continue;
     }
 
+    if (/\bkills?\b/i.test(line)) continue;
     const pwrMatch = line.match(/(\d+(?:\.\d+)?)\s*([BM])\b/i);
     if (pwrMatch && li > 0) {
       const power = parsePowerStr(pwrMatch[0]);
@@ -1264,6 +1265,66 @@ function parseColumnLines(lines, defaultRank, hero, ov, detInf, detLan, detMm) {
     }
   }
   return found;
+}
+
+function extractAllPowerCandidates(str) {
+  const s = String(str || "");
+  const matches = s.match(/\d+(?:[.,]\d+)?\s*[BM]\b|\b\d{1,3}(?:,\d{3}){2,3}\b|\b\d{1,3}\.\d\b/gi) || [];
+  const vals = [];
+  for (const m of matches) {
+    const p = parsePowerStr(m);
+    if (p >= 0.5 && p <= 5000) vals.push(p);
+  }
+  return vals;
+}
+
+function extractProfilePower(useLines, fullLines) {
+  const lineSets = [fullLines, useLines];
+
+  // 1. Explicit "Power" label on the same line (ignoring anything from "Kills" onward)
+  for (const arr of lineSets) {
+    for (const l of arr) {
+      const pIdx = l.search(/\bpower\b/i);
+      if (pIdx < 0) continue;
+      let slice = l.slice(pIdx);
+      const kIdx = slice.search(/\bkills?\b/i);
+      if (kIdx >= 0) slice = slice.slice(0, kIdx);
+      const p = parsePowerStr(slice);
+      if (p >= 0.5 && p <= 5000) return p;
+    }
+  }
+
+  // 2. "Power" header line followed by value line(s) (handles both stacked and "Power   Kills" side-by-side)
+  for (const arr of lineSets) {
+    for (let i = 0; i < arr.length; i++) {
+      const l = arr[i];
+      const pIdx = l.search(/\bpower\b/i);
+      if (pIdx < 0) continue;
+      const kIdx = l.search(/\bkills?\b/i);
+      for (let off = 1; off <= 2 && i + off < arr.length; off++) {
+        const nextL = arr[i + off];
+        if (/\bkills?\b/i.test(nextL) && !/\bpower\b/i.test(nextL)) break;
+        const cands = extractAllPowerCandidates(nextL);
+        if (!cands.length) continue;
+        // If "Kills" appeared before "Power" on the header line and there are 2 numbers, take the 2nd
+        if (kIdx >= 0 && kIdx < pIdx && cands.length >= 2) return cands[1];
+        return cands[0];
+      }
+    }
+  }
+
+  // 3. Fallback: scan unlabeled lines while strictly skipping Kills lines and values directly under a Kills label
+  for (const arr of [useLines, fullLines]) {
+    for (let i = 0; i < arr.length; i++) {
+      const l = arr[i];
+      if (/\bkills?\b/i.test(l)) continue;
+      const prev = i > 0 ? arr[i - 1] : "";
+      if (/\bkills?\b/i.test(prev) && !/\bpower\b/i.test(prev) && parsePowerStr(prev) === 0) continue;
+      const p = parsePowerStr(l);
+      if (p >= 0.5 && p <= 5000) return p;
+    }
+  }
+  return 0;
 }
 
 async function analyzeWithOCR(files, shotType, heroOverride, troopOverride) {
@@ -1321,12 +1382,7 @@ async function analyzeWithOCR(files, shotType, heroOverride, troopOverride) {
         }
       }
 
-      let power = 0;
-      for (const l of [...useLines, ...lines]) {
-        if (/kills/i.test(l)) continue;
-        const p = parsePowerStr(l);
-        if (p >= 0.5 && p <= 5000) { power = p; break; }
-      }
+      const power = extractProfilePower(useLines, lines);
 
       const fcMatch = (useText + " " + text).match(/\bFC\s*(10|9|8|7|6|5)\b/i);
       const fc = fcMatch ? `FC${fcMatch[1]}` : "";
