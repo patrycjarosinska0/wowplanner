@@ -1,5 +1,10 @@
 const STORAGE_KEY = "wow_alliance_tracker_v3";
 const PIN_STORAGE_KEY = "wow_alliance_pin_v1";
+const ADMIN_SESSION_KEY = "wow_alliance_admin_session_v1";
+const UI_STATE_KEY = "wow_alliance_ui_state_v1";
+const IMPORT_DRAFT_KEY = "wow_alliance_import_draft_v1";
+const EDITOR_DRAFT_KEY = "wow_alliance_editor_draft_v1";
+const SUG_DRAFT_KEY = "wow_alliance_sug_draft_v1";
 const PASSCODES_STORAGE_KEY = "wow_alliance_passcodes_v1";
 const CUSTOM_HEROES_KEY = "wow_alliance_custom_heroes_v1";
 const SUGGESTIONS_STORAGE_KEY = "wow_alliance_suggestions_v1";
@@ -70,9 +75,129 @@ let activeSugFilter = "ALL";
 let suggestions = loadLocalSuggestions();
 let currentModalPlayerId = null;
 
-// Screenshot Importer state
+// Screenshot Importer state (restored from draft if user switched apps)
 let uploadedFiles = [];
-let extractedRows = [];
+let extractedRows = loadImportDraft();
+
+function saveAdminSession(pin) {
+  if (!pin) {
+    localStorage.removeItem(ADMIN_SESSION_KEY);
+    return;
+  }
+  localStorage.setItem(ADMIN_SESSION_KEY, JSON.stringify({ pin, ts: Date.now() }));
+}
+
+function restoreAdminSession() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(ADMIN_SESSION_KEY) || "null");
+    if (raw && raw.pin && Date.now() - raw.ts < 12 * 60 * 60 * 1000) {
+      sessionAdminPin = raw.pin;
+      isUnlocked = true;
+    }
+  } catch (e) {}
+}
+
+function saveUiTab(tabName) {
+  try { localStorage.setItem(UI_STATE_KEY, JSON.stringify({ tab: tabName })); } catch (e) {}
+}
+
+function restoreUiTab() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(UI_STATE_KEY) || "null");
+    return raw && raw.tab ? raw.tab : "overview";
+  } catch (e) { return "overview"; }
+}
+
+function saveImportDraft() {
+  try { localStorage.setItem(IMPORT_DRAFT_KEY, JSON.stringify(extractedRows)); } catch (e) {}
+}
+
+function loadImportDraft() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(IMPORT_DRAFT_KEY) || "[]");
+    return Array.isArray(arr) ? arr : [];
+  } catch (e) { return []; }
+}
+
+function saveEditorDraft() {
+  try {
+    const draft = {
+      id: document.getElementById("edId").value,
+      name: document.getElementById("edName").value,
+      playerId: document.getElementById("edPlayerId").value,
+      rank: document.getElementById("edRank").value,
+      power: document.getElementById("edPower").value,
+      fc: document.getElementById("edFc").value,
+      svsStatus: document.getElementById("edSvsStatus").value,
+      tInf: document.getElementById("edTInf").value,
+      tLan: document.getElementById("edTLan").value,
+      tMm: document.getElementById("edTMm").value,
+      infCamp: document.getElementById("edInfCamp").value,
+      lanCamp: document.getElementById("edLanCamp").value,
+      mmCamp: document.getElementById("edMmCamp").value,
+      notes: document.getElementById("edNotes").value,
+      heroes: Array.from(document.querySelectorAll('input[name="edHero"]:checked')).map(c => c.value),
+      slots: Array.from(document.querySelectorAll('input[name="edSlot"]:checked')).map(c => c.value)
+    };
+    localStorage.setItem(EDITOR_DRAFT_KEY, JSON.stringify(draft));
+  } catch (e) {}
+}
+
+function restoreEditorDraft() {
+  try {
+    const d = JSON.parse(localStorage.getItem(EDITOR_DRAFT_KEY) || "null");
+    if (!d) return false;
+    if (!d.id && !d.name && !d.playerId && !d.power && !d.notes) return false;
+    document.getElementById("edId").value = d.id || "";
+    document.getElementById("editorSelectExisting").value = d.id || "";
+    document.getElementById("edName").value = d.name || "";
+    document.getElementById("edPlayerId").value = d.playerId || "";
+    document.getElementById("edRank").value = d.rank || "R3";
+    document.getElementById("edPower").value = d.power || "";
+    document.getElementById("edFc").value = d.fc || "";
+    document.getElementById("edSvsStatus").value = d.svsStatus || "";
+    document.getElementById("edTInf").value = d.tInf || "";
+    document.getElementById("edTLan").value = d.tLan || "";
+    document.getElementById("edTMm").value = d.tMm || "";
+    document.getElementById("edInfCamp").value = d.infCamp || "";
+    document.getElementById("edLanCamp").value = d.lanCamp || "";
+    document.getElementById("edMmCamp").value = d.mmCamp || "";
+    document.getElementById("edNotes").value = d.notes || "";
+    const hSet = new Set(d.heroes || []);
+    document.querySelectorAll('input[name="edHero"]').forEach(cb => { cb.checked = hSet.has(cb.value); });
+    const sSet = new Set(d.slots || []);
+    document.querySelectorAll('input[name="edSlot"]').forEach(cb => { cb.checked = sSet.has(cb.value); });
+    toggleEdSvsWrap();
+    return true;
+  } catch (e) { return false; }
+}
+
+function clearEditorDraft() {
+  localStorage.removeItem(EDITOR_DRAFT_KEY);
+}
+
+function saveSugDraft() {
+  try {
+    localStorage.setItem(SUG_DRAFT_KEY, JSON.stringify({
+      category: document.getElementById("sugCategory").value,
+      anon: document.getElementById("sugAnonymous").checked,
+      gameId: document.getElementById("sugGameId").value,
+      message: document.getElementById("sugMessage").value
+    }));
+  } catch (e) {}
+}
+
+function restoreSugDraft() {
+  try {
+    const d = JSON.parse(localStorage.getItem(SUG_DRAFT_KEY) || "null");
+    if (!d) return;
+    if (d.category) document.getElementById("sugCategory").value = d.category;
+    document.getElementById("sugAnonymous").checked = d.anon !== false;
+    document.getElementById("sugVerifyRow").classList.toggle("hidden", d.anon !== false);
+    if (d.gameId) document.getElementById("sugGameId").value = d.gameId;
+    if (d.message) document.getElementById("sugMessage").value = d.message;
+  } catch (e) {}
+}
 
 async function apiFetch(path, opts = {}) {
   const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
@@ -209,6 +334,7 @@ document.getElementById("btnPinToggle").addEventListener("click", () => {
   if (isUnlocked) {
     isUnlocked = false;
     sessionAdminPin = "";
+    saveAdminSession("");
     updateLockUI();
   } else {
     requirePin(() => updateLockUI());
@@ -232,6 +358,7 @@ document.getElementById("pinForm").addEventListener("submit", async e => {
       await apiFetch("pin/verify", { method: "POST", body: JSON.stringify({ pin: entered }) });
       sessionAdminPin = entered;
       isUnlocked = true;
+      saveAdminSession(entered);
       updateLockUI();
       const cb = pendingProtectedAction;
       closePinModal();
@@ -246,6 +373,7 @@ document.getElementById("pinForm").addEventListener("submit", async e => {
   if (entered === getPin()) {
     sessionAdminPin = entered;
     isUnlocked = true;
+    saveAdminSession(entered);
     updateLockUI();
     const cb = pendingProtectedAction;
     closePinModal();
@@ -289,6 +417,7 @@ document.getElementById("btnChangePin").addEventListener("click", () => {
 function switchTab(tabName) {
   document.querySelectorAll(".tab").forEach(b => b.classList.toggle("active", b.dataset.tab === tabName));
   document.querySelectorAll(".tab-panel").forEach(p => p.classList.toggle("active", p.id === `tab-${tabName}`));
+  saveUiTab(tabName);
   window.scrollTo({ top: 0, behavior: "instant" });
   updateLockUI();
   renderAll();
@@ -822,6 +951,7 @@ function renderThumbs() {
 document.getElementById("btnClearShots").addEventListener("click", () => {
   uploadedFiles = [];
   extractedRows = [];
+  saveImportDraft();
   fileInput.value = "";
   renderThumbs();
   document.getElementById("impPreviewPanel").classList.add("hidden");
@@ -876,6 +1006,14 @@ function findMatchingPlayer(name, gameId = "") {
       const sa = normSearch(p.sheetName).replace(/[^a-z0-9]/g, "");
       return (pa && pa === alpha) || (sa && sa === alpha);
     });
+    if (match) return match;
+
+    // Substring match: if OCR added noise around an existing player's name (e.g. "0 BlingKingJunior", "YB Savage _")
+    const candidates = players
+      .map(p => ({ p, pa: normSearch(stripAllianceTag(p.name)).replace(/[^a-z0-9]/g, "") }))
+      .filter(x => x.pa.length >= 4 && (alpha.includes(x.pa) || (alpha.length >= 5 && x.pa.includes(alpha))))
+      .sort((a, b) => b.pa.length - a.pa.length);
+    if (candidates.length) return candidates[0].p;
   }
   return match || null;
 }
@@ -1030,10 +1168,15 @@ function cropCanvasDataUrl(img, xFrac, yFrac, wFrac, hFrac, scale = 1.5) {
 }
 
 function detectRankFromLine(line) {
-  const m = String(line || "").match(/\b(R[1-5])\b/i);
-  if (m && /Bosses|Grunts|Fodder|Forgot|Leader|\d+\/\d+/i.test(line)) {
+  const s = String(line || "");
+  const m = s.match(/\b(R[1-5])\b/i);
+  if (m && /Boss|Grunt|Fodder|Forgot|Leader|\d+\s*\/\s*\d+/i.test(s)) {
     return m[1].toUpperCase();
   }
+  if (/Da\s*Boss/i.test(s)) return "R4";
+  if (/Da\s*Grunt/i.test(s)) return "R3";
+  if (/Da\s*Fodder/i.test(s)) return "R2";
+  if (/Da\s*Forgot/i.test(s)) return "R1";
   return "";
 }
 
@@ -1179,9 +1322,10 @@ async function analyzeWithOCR(files, shotType, heroOverride, troopOverride) {
     }
 
     const img = await loadImageFromFile(files[i]);
-    // Crop Left column (text area of left cards) and Right column (text area of right cards)
-    const leftUrl  = cropCanvasDataUrl(img, 0.0, 0.14, 0.50, 0.86);
-    const rightUrl = cropCanvasDataUrl(img, 0.50, 0.14, 0.50, 0.86);
+    // Crop ONLY the text strips of Left cards (x: 20%..49%) and Right cards (x: 68%..97%),
+    // completely excluding the avatar images on the left of each card so OCR never reads avatar frames!
+    const leftUrl  = cropCanvasDataUrl(img, 0.20, 0.16, 0.29, 0.84, 2.0);
+    const rightUrl = cropCanvasDataUrl(img, 0.68, 0.16, 0.29, 0.84, 2.0);
 
     const [leftRes, rightRes] = await Promise.all([
       Tesseract.recognize(leftUrl, "eng"),
@@ -1270,6 +1414,7 @@ document.getElementById("btnAnalyzeShots").addEventListener("click", async () =>
       }
 
       const changedCount = extractedRows.filter(x => x.diffs.length > 0).length;
+      saveImportDraft();
       status.textContent = extractedRows.length
         ? `Done! Found ${extractedRows.length} player(s) — ${changedCount} with new/updated info. Review below and click Apply.`
         : "No player entries detected. Try Gemini Vision AI for highest accuracy on stylized fonts.";
@@ -1352,6 +1497,7 @@ document.getElementById("impPreviewTbody").addEventListener("input", e => {
   if (field === "apply") extractedRows[idx].apply = el.checked;
   else if (field === "power") extractedRows[idx].power = parseFloat(el.value) || 0;
   else extractedRows[idx][field] = el.value;
+  saveImportDraft();
 });
 
 document.getElementById("btnApplyImport").addEventListener("click", () => {
@@ -1420,6 +1566,7 @@ document.getElementById("btnApplyImport").addEventListener("click", () => {
     }
     document.getElementById("impStatus").textContent = `✅ Applied live! Updated ${updatedCount} player(s) and added ${addedCount} new player(s) across all tabs.`;
     extractedRows = [];
+    saveImportDraft();
     document.getElementById("impPreviewPanel").classList.add("hidden");
   });
 });
@@ -1597,6 +1744,7 @@ document.getElementById("playerForm").addEventListener("submit", e => {
       renderAll();
     }
 
+    clearEditorDraft();
     loadPlayerIntoEditor(merged.id);
     document.getElementById("editorSaveMsg").textContent = useLiveApi ? "✓ Saved live for everyone!" : "✓ Saved locally!";
   });
@@ -2278,6 +2426,7 @@ document.getElementById("sugForm").addEventListener("submit", async e => {
     }
     document.getElementById("sugMessage").value = "";
     document.getElementById("sugPasscode").value = "";
+    localStorage.removeItem(SUG_DRAFT_KEY);
     msgEl.textContent = "✓ Suggestion posted!";
   } catch (err) {
     msgEl.textContent = "Error: " + err.message;
@@ -2384,8 +2533,19 @@ function renderAll() {
   populateEditorControls();
 }
 
+document.getElementById("playerForm").addEventListener("input", saveEditorDraft);
+document.getElementById("playerForm").addEventListener("change", saveEditorDraft);
+document.getElementById("sugForm").addEventListener("input", saveSugDraft);
+document.getElementById("sugForm").addEventListener("change", saveSugDraft);
+
+restoreAdminSession();
 rebuildHeroList();
 updateLockUI();
 renderAll();
+restoreEditorDraft();
+restoreSugDraft();
+if (extractedRows.length > 0) renderImportPreview();
+const savedTab = restoreUiTab();
+if (savedTab && savedTab !== "overview") switchTab(savedTab);
 syncFromLiveApi();
 syncSuggestions();
