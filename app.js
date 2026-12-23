@@ -1366,6 +1366,10 @@ function computeRowDiff(r, match) {
   if (!match) return ["New player"];
   const diffs = [];
   if (r.playerId && !match.playerId) diffs.push(`+ID ${r.playerId}`);
+  const newName = stripAllianceTag(r.name || "");
+  if (newName && newName !== match.name && !/^ID\s*\d+$/i.test(newName) && r.playerId && match.playerId && String(r.playerId).trim() === String(match.playerId).trim()) {
+    diffs.push(`Name ${match.name}→${newName}`);
+  }
   if (r.rank && r.rank !== match.rank) diffs.push(`Rank ${match.rank}→${r.rank}`);
   if (r.power > 0 && Math.abs((r.power || 0) - (match.power || 0)) >= 0.1) {
     diffs.push(`Power ${fmtPower(match.power)}→${fmtPower(r.power)}`);
@@ -1413,9 +1417,11 @@ document.getElementById("btnAnalyzeShots").addEventListener("click", async () =>
         if (seen.has(key)) continue;
         seen.add(key);
 
+        const matchedById = !!(match && r.playerId && match.playerId && String(match.playerId).trim() === String(r.playerId).trim());
+        const hasRealNewName = !!(cleanName && !/^ID\s*\d+$/i.test(cleanName));
         const rowObj = {
           playerId: r.playerId || (match ? (match.playerId || "") : ""),
-          name: match ? match.name : cleanName,
+          name: (matchedById && hasRealNewName) ? cleanName : (match ? match.name : cleanName),
           rawName: cleanName,
           rank: r.rank || (match ? match.rank : "R3"),
           power: r.power || (match ? match.power : 0),
@@ -1518,6 +1524,18 @@ document.getElementById("impPreviewTbody").addEventListener("input", e => {
   if (field === "apply") extractedRows[idx].apply = el.checked;
   else if (field === "power") extractedRows[idx].power = parsePowerInput(el.value);
   else extractedRows[idx][field] = el.value;
+
+  // If user edits Player ID and it matches an existing player, link to that player & detect name change
+  if (field === "playerId") {
+    const cleanId = String(extractedRows[idx].playerId || "").trim();
+    const byId = cleanId ? players.find(p => p.playerId && String(p.playerId).trim() === cleanId) : null;
+    if (byId) {
+      extractedRows[idx].matchedId = byId.id;
+      extractedRows[idx].matchedName = byId.name;
+      extractedRows[idx].diffs = computeRowDiff(extractedRows[idx], byId);
+      extractedRows[idx].apply = extractedRows[idx].diffs.length > 0;
+    }
+  }
   saveImportDraft();
 });
 
@@ -1533,9 +1551,13 @@ document.getElementById("btnApplyImport").addEventListener("click", () => {
         : findMatchingPlayer(r.name, r.playerId);
       if (existing) {
         if (r.playerId && !existing.playerId) existing.playerId = r.playerId.trim();
-        if (r.name && r.name.trim() && r.playerId && existing.playerId === r.playerId.trim()) {
-          // If matched by authoritative Player ID and player renamed in-game, update current name
-          existing.name = stripAllianceTag(r.name);
+        const cleanedImportName = stripAllianceTag(r.name);
+        if (cleanedImportName && !/^ID\s*\d+$/i.test(cleanedImportName) && r.playerId && existing.playerId && String(existing.playerId).trim() === String(r.playerId).trim()) {
+          // Matched by authoritative Player ID: update name if player renamed in-game
+          if (existing.name && existing.name !== cleanedImportName && !existing.sheetName) {
+            existing.sheetName = existing.name;
+          }
+          existing.name = cleanedImportName;
         }
         if (r.rank) { existing.rank = r.rank; existing.rankTitle = RANK_META[r.rank]?.label || r.rank; }
         if (r.power > 0) existing.power = r.power;
