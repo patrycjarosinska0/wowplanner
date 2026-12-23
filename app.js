@@ -265,6 +265,23 @@ function fmtPower(m) {
   return Number(m).toFixed(1).replace(/\.0$/, "") + "M";
 }
 
+function fmtPowerInput(m) {
+  if (!m || m <= 0) return "";
+  if (m >= 1000) return (m / 1000).toFixed(2).replace(/\.?0+$/, "") + "B";
+  return Number(m).toFixed(1).replace(/\.0$/, "") + "M";
+}
+
+function parsePowerInput(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return 0;
+  const bMatch = s.match(/^(\d+(?:[.,]\d+)?)\s*B$/i);
+  if (bMatch) return Math.round(parseFloat(bMatch[1].replace(",", ".")) * 1000 * 10) / 10;
+  const mMatch = s.match(/^(\d+(?:[.,]\d+)?)\s*M$/i);
+  if (mMatch) return Math.round(parseFloat(mMatch[1].replace(",", ".")) * 10) / 10;
+  const num = parseFloat(s.replace(",", "."));
+  return Number.isFinite(num) && num > 0 ? Math.round(num * 10) / 10 : 0;
+}
+
 function fcNum(fc) {
   const m = String(fc || "").match(/FC(\d+)/i);
   return m ? parseInt(m[1], 10) : 0;
@@ -1086,9 +1103,10 @@ CRITICAL RULES:
 1. If this is an Alliance Members 2-column grid screenshot, extract EVERY player card separately (both left and right columns). Assign the section rank banner above them (e.g. "R4 Da Bosses" -> rank "R4", "R3 Da Grunts" -> "R3", "R2 Da Fodder" -> "R2", "R1 Da Forgot" -> "R1", "R5" -> "R5") to every player below that banner until the next rank banner.
 2. If this is a Chief Profile screen (shows "Gift Showcase", "Chief Gear", "ID:", "Kills", etc.), there is ONLY ONE player on the entire screenshot. NEVER treat "Gift Showcase" or any UI label as a player!
 3. Alliance tags like "[WoW]" are NOT part of the name — extract ONLY what comes AFTER "[WoW]" on the same line (e.g. "[WoW] Cruciatum ϟ" -> "Cruciatum ϟ").
-4. Power is shown next to a fist icon: billions convert to millions ("1.2B" = 1200, "1.3B" = 1300, "1B" = 1000), millions stay as numbers ("911.8M" = 911.8, "707M" = 707, "7.3M" = 7.3), full numbers like "456,512,340" convert to 456.5.
-5. Read the Furnace Level badge (e.g. golden 10 -> "FC10", orange 9 -> "FC9", purple 8 -> "FC8", etc.).
-6. Always extract numeric playerId if visible next to "ID:".
+4. NEVER translate, romanize, or invent characters in player names. Copy every player name verbatim in its exact original script (Korean Hangul, Japanese, Chinese, Arabic, Cyrillic, Latin, symbols, etc.). If a name is in Korean, keep it in Korean.
+5. Power is shown next to a fist icon: billions convert to millions ("1.2B" = 1200, "1.3B" = 1300, "1B" = 1000), millions stay as numbers ("911.8M" = 911.8, "707M" = 707, "7.3M" = 7.3), full numbers like "456,512,340" convert to 456.5.
+6. Read the Furnace Level badge (e.g. golden 10 -> "FC10", orange 9 -> "FC9", purple 8 -> "FC8", etc.).
+7. Always extract numeric playerId if visible next to "ID:".
 Return ONLY valid JSON.`;
 
     const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
@@ -1203,7 +1221,7 @@ function parseColumnLines(lines, defaultRank, hero, ov, detInf, detLan, detMm) {
         const rawPrev = lines[li - back];
         if (/Online|minute|hour|day|ago|Voted|Bosses|Grunts|Fodder|Forgot|Members|Search/i.test(rawPrev)) continue;
         if (/\d+(?:\.\d+)?\s*[BM]\b/i.test(rawPrev)) break;
-        const cleaned = stripAllianceTag(rawPrev).replace(/^[^a-zA-Z0-9~_@]+/, "").trim();
+        const cleaned = stripAllianceTag(rawPrev).replace(/^[\s.,:;|\-_=+*#@!%^&()[\]{}<>/\\]+/, "").trim();
         if (cleaned.length >= 2 && !NON_PLAYER_LABELS.test(cleaned)) {
           nameCandidate = cleaned;
           break;
@@ -1234,14 +1252,16 @@ function parseColumnLines(lines, defaultRank, hero, ov, detInf, detLan, detMm) {
 
 async function analyzeWithOCR(files, shotType, heroOverride, troopOverride) {
   const status = document.getElementById("impStatus");
-  status.textContent = "Loading built-in OCR engine...";
+  status.textContent = "Loading built-in OCR engine (English + Korean)...";
   const Tesseract = await loadTesseract();
+  const worker = await Tesseract.createWorker("eng+kor");
   const results = [];
   const ov = applyTroopOverrideObj(troopOverride);
 
+  try {
   for (let i = 0; i < files.length; i++) {
-    status.textContent = `Scanning screenshot ${i + 1} of ${files.length} (full header + 2-column split)...`;
-    const fullRes = await Tesseract.recognize(files[i], "eng");
+    status.textContent = `Scanning screenshot ${i + 1} of ${files.length} (EN + KR)...`;
+    const fullRes = await worker.recognize(files[i]);
     const text = fullRes.data.text || "";
     const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
 
@@ -1257,7 +1277,7 @@ async function analyzeWithOCR(files, shotType, heroOverride, troopOverride) {
       // Upscale the profile card text region (excluding the right-hand "..." button) for crisp decimals & exact name
       const img = await loadImageFromFile(files[i]);
       const cardUrl = cropCanvasDataUrl(img, 0.28, 0.36, 0.54, 0.32, 2.5);
-      const cardRes = await Tesseract.recognize(cardUrl, "eng");
+      const cardRes = await worker.recognize(cardUrl);
       const cardText = cardRes.data.text || "";
       const cardLines = cardText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
       const useText = cardLines.length >= 2 ? cardText : text;
@@ -1327,16 +1347,17 @@ async function analyzeWithOCR(files, shotType, heroOverride, troopOverride) {
     const leftUrl  = cropCanvasDataUrl(img, 0.20, 0.16, 0.29, 0.84, 2.0);
     const rightUrl = cropCanvasDataUrl(img, 0.68, 0.16, 0.29, 0.84, 2.0);
 
-    const [leftRes, rightRes] = await Promise.all([
-      Tesseract.recognize(leftUrl, "eng"),
-      Tesseract.recognize(rightUrl, "eng")
-    ]);
+    const leftRes  = await worker.recognize(leftUrl);
+    const rightRes = await worker.recognize(rightUrl);
 
     const leftLines  = (leftRes.data.text || "").split(/\r?\n/).map(l => l.trim()).filter(Boolean);
     const rightLines = (rightRes.data.text || "").split(/\r?\n/).map(l => l.trim()).filter(Boolean);
 
     results.push(...parseColumnLines(leftLines, topBannerRank, hero, ov, detInf, detLan, detMm));
     results.push(...parseColumnLines(rightLines, topBannerRank, hero, ov, detInf, detLan, detMm));
+  }
+  } finally {
+    await worker.terminate();
   }
   return results;
 }
@@ -1468,7 +1489,7 @@ function renderImportPreview() {
             ${["R5","R4","R3","R2","R1","Sheet"].map(rk => `<option value="${rk}" ${r.rank === rk ? "selected" : ""}>${rk}</option>`).join("")}
           </select>
         </td>
-        <td><input type="number" step="0.1" class="mini-input num" data-imp-idx="${i}" data-imp-field="power" value="${r.power || ""}" /></td>
+        <td><input type="text" class="mini-input num" data-imp-idx="${i}" data-imp-field="power" value="${esc(fmtPowerInput(r.power))}" placeholder="e.g. 1B or 911.8M" /></td>
         <td>
           <select class="mini-select" data-imp-idx="${i}" data-imp-field="fc">
             <option value="">—</option>
@@ -1495,7 +1516,7 @@ document.getElementById("impPreviewTbody").addEventListener("input", e => {
   const idx = Number(el.dataset.impIdx);
   const field = el.dataset.impField;
   if (field === "apply") extractedRows[idx].apply = el.checked;
-  else if (field === "power") extractedRows[idx].power = parseFloat(el.value) || 0;
+  else if (field === "power") extractedRows[idx].power = parsePowerInput(el.value);
   else extractedRows[idx][field] = el.value;
   saveImportDraft();
 });
@@ -1604,7 +1625,7 @@ function loadPlayerIntoEditor(playerId) {
   document.getElementById("edName").value = p ? p.name : "";
   document.getElementById("edPlayerId").value = p ? (p.playerId || "") : "";
   document.getElementById("edRank").value = p ? p.rank : "R3";
-  document.getElementById("edPower").value = p && p.power ? p.power : "";
+  document.getElementById("edPower").value = p && p.power ? fmtPowerInput(p.power) : "";
   document.getElementById("edFc").value = p ? (p.fc || "") : "";
   document.getElementById("edSvsStatus").value = p ? (p.svsStatus || "") : "";
   document.getElementById("edTInf").value = p ? (p.tInf || "") : "";
@@ -1712,7 +1733,7 @@ document.getElementById("playerForm").addEventListener("submit", e => {
       playerId: document.getElementById("edPlayerId").value.trim(),
       rank,
       rankTitle: RANK_META[rank]?.label || rank,
-      power: parseFloat(document.getElementById("edPower").value) || 0,
+      power: parsePowerInput(document.getElementById("edPower").value),
       fc: document.getElementById("edFc").value,
       svsStatus: document.getElementById("edSvsStatus").value,
       tInf: document.getElementById("edTInf").value,
@@ -1832,12 +1853,12 @@ document.getElementById("modalDeleteBtn").addEventListener("click", () => {
 
 /* ---------- CSV EXPORT ---------- */
 document.getElementById("btnExportCsv").addEventListener("click", () => {
-  const headers = ["Rank", "Player", "Player ID", "Power (M)", "Furnace", "Infantry", "Lancer", "Marksman", ...ALL_HEROES, "SVS Status", ...SVS_SLOTS, "Notes"];
+  const headers = ["Rank", "Player", "Player ID", "Power", "Furnace", "Infantry", "Lancer", "Marksman", ...ALL_HEROES, "SVS Status", ...SVS_SLOTS, "Notes"];
   const csvEsc = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
   const lines = [headers.map(csvEsc).join(",")];
   players.forEach(p => {
     const row = [
-      p.rank, p.name, p.playerId, p.power || "", p.fc, p.tInf, p.tLan, p.tMm,
+      p.rank, p.name, p.playerId, p.power ? fmtPower(p.power) : "", p.fc, p.tInf, p.tLan, p.tMm,
       ...ALL_HEROES.map(h => (p.heroes || {})[h] || ""),
       p.svsStatus,
       ...SVS_SLOTS.map(s => (p.svsSlots || {})[s] || ""),
@@ -2148,7 +2169,7 @@ function openSelfEditStep(p) {
 
   document.getElementById("seName").value = p.name || "";
   document.getElementById("sePlayerIdLocked").value = p.playerId ? `🔒 ${p.playerId}` : "Not set";
-  document.getElementById("sePower").value = p.power || "";
+  document.getElementById("sePower").value = p.power ? fmtPowerInput(p.power) : "";
   document.getElementById("seFc").value = p.fc || "";
   document.getElementById("seSvsStatus").value = p.svsStatus || "";
   document.getElementById("seSvsMonth").value = p.svsUpdatedMonth || currentMonthIso();
@@ -2197,7 +2218,7 @@ document.getElementById("selfEditForm").addEventListener("submit", async e => {
 
   const updates = {
     name: newName,
-    power: parseFloat(document.getElementById("sePower").value) || p.power,
+    power: parsePowerInput(document.getElementById("sePower").value) || p.power,
     fc: document.getElementById("seFc").value,
     svsStatus,
     svsUpdatedMonth,
