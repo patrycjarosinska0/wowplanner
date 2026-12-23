@@ -1629,6 +1629,8 @@ function openPlayerModal(id) {
     ${p.notes ? `<div><div class="field-label">Notes</div><div>${esc(p.notes)}</div></div>` : ""}
   `;
 
+  document.getElementById("modalDeleteBtn").classList.toggle("hidden", !isUnlocked);
+  document.getElementById("modalEditBtn").classList.toggle("hidden", !isUnlocked);
   document.getElementById("playerModal").classList.remove("hidden");
 }
 
