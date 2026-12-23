@@ -3,11 +3,24 @@ async function sha256(text) {
   return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
-function json(data, status = 200) {
+function json(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { "Content-Type": "application/json; charset=utf-8" }
+    headers: { "Content-Type": "application/json; charset=utf-8", ...extraHeaders }
   });
+}
+
+function getVoterIdentity(request) {
+  const cookieHeader = request.headers.get("Cookie") || "";
+  const m = cookieHeader.match(/(?:^|;\s*)wow_voter_id=([a-zA-Z0-9_-]{8,80})/);
+  if (m && m[1]) return { voterKey: m[1], setCookie: null };
+
+  const hdr = (request.headers.get("X-Voter-Id") || "").trim();
+  const validHdr = /^[a-zA-Z0-9_-]{8,80}$/.test(hdr) ? hdr : null;
+  const voterKey = validHdr || crypto.randomUUID();
+  const isHttps = request.url.startsWith("https://");
+  const setCookie = `wow_voter_id=${voterKey}; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly${isHttps ? "; Secure" : ""}`;
+  return { voterKey, setCookie };
 }
 
 async function verifyAdminPin(db, pin) {
@@ -135,17 +148,28 @@ export async function onRequest(context) {
 
       if (method === "DELETE" && route.startsWith("admin/suggestions/")) {
         const id = Number(route.split("/")[2]);
-        await db.prepare("DELETE FROM suggestions WHERE id = ?").bind(id).run();
+        await db.batch([
+          db.prepare("DELETE FROM suggestion_votes WHERE suggestion_id = ?").bind(id),
+          db.prepare("DELETE FROM suggestions WHERE id = ?").bind(id)
+        ]);
         return json({ ok: true });
       }
     }
 
     // 4b. Public Suggestions Box routes (open to all players)
     if (method === "GET" && route === "suggestions") {
+      const { voterKey, setCookie } = getVoterIdentity(request);
       const sRows = await db.prepare(
         "SELECT id, author, is_anonymous, category, message, status, upvotes, COALESCE(downvotes, 0) AS downvotes, created_at FROM suggestions ORDER BY id DESC"
       ).all();
-      return json({ suggestions: sRows.results || [] });
+      const vRows = await db.prepare(
+        "SELECT suggestion_id, vote FROM suggestion_votes WHERE voter_key = ?"
+      ).bind(voterKey).all().catch(() => ({ results: [] }));
+      const myVotes = {};
+      for (const r of (vRows.results || [])) {
+        myVotes[String(r.suggestion_id)] = r.vote;
+      }
+      return json({ suggestions: sRows.results || [], myVotes }, 200, setCookie ? { "Set-Cookie": setCookie } : {});
     }
 
     if (method === "POST" && route === "suggestions") {
@@ -203,11 +227,17 @@ export async function onRequest(context) {
     if (method === "POST" && route.startsWith("suggestions/") && (route.endsWith("/upvote") || route.endsWith("/vote"))) {
       const id = Number(route.split("/")[1]);
       if (!id) return json({ error: "Invalid suggestion ID" }, 400);
-      let prevDir = "";
+      const { voterKey, setCookie } = getVoterIdentity(request);
+      const extraHeaders = setCookie ? { "Set-Cookie": setCookie } : {};
+
+      const sug = await db.prepare("SELECT id, upvotes, COALESCE(downvotes, 0) AS downvotes FROM suggestions WHERE id = ?").bind(id).first();
+      if (!sug) return json({ error: "Suggestion not found" }, 404, extraHeaders);
+
+      let clientPrev = "";
       let nextDir = "up";
       if (route.endsWith("/vote")) {
         const body = await request.json().catch(() => ({}));
-        prevDir = body.prev === "up" || body.prev === "down" ? body.prev : "";
+        clientPrev = body.prev === "up" || body.prev === "down" ? body.prev : "";
         if (body.dir === "up" || body.dir === "down") {
           nextDir = body.dir;
         } else if (body.dir === "" || body.dir === null) {
@@ -216,21 +246,58 @@ export async function onRequest(context) {
           nextDir = "up";
         }
       }
+
+      const existing = await db.prepare(
+        "SELECT vote FROM suggestion_votes WHERE suggestion_id = ? AND voter_key = ?"
+      ).bind(id, voterKey).first();
+
+      let effectivePrev = "";
+      if (existing && (existing.vote === "up" || existing.vote === "down")) {
+        effectivePrev = existing.vote;
+      } else if (
+        (clientPrev === "up" && Number(sug.upvotes) > 0) ||
+        (clientPrev === "down" && Number(sug.downvotes) > 0)
+      ) {
+        // Legacy pre-table vote migration so users can change or undo an earlier vote
+        effectivePrev = clientPrev;
+      }
+
       let upDelta = 0;
       let downDelta = 0;
-      if (prevDir !== nextDir) {
-        if (prevDir === "up") upDelta -= 1;
-        if (prevDir === "down") downDelta -= 1;
+      if (effectivePrev !== nextDir) {
+        if (effectivePrev === "up") upDelta -= 1;
+        if (effectivePrev === "down") downDelta -= 1;
         if (nextDir === "up") upDelta += 1;
         if (nextDir === "down") downDelta += 1;
+
+        const stmts = [];
+        if (nextDir === "up" || nextDir === "down") {
+          stmts.push(
+            db.prepare(
+              "INSERT OR REPLACE INTO suggestion_votes (suggestion_id, voter_key, vote, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)"
+            ).bind(id, voterKey, nextDir)
+          );
+        } else {
+          stmts.push(
+            db.prepare("DELETE FROM suggestion_votes WHERE suggestion_id = ? AND voter_key = ?").bind(id, voterKey)
+          );
+        }
+        stmts.push(
+          db.prepare(
+            "UPDATE suggestions SET upvotes = MAX(0, COALESCE(upvotes, 0) + ?), downvotes = MAX(0, COALESCE(downvotes, 0) + ?) WHERE id = ?"
+          ).bind(upDelta, downDelta, id)
+        );
+        await db.batch(stmts);
       }
-      if (upDelta !== 0 || downDelta !== 0) {
-        await db.prepare(
-          "UPDATE suggestions SET upvotes = MAX(0, COALESCE(upvotes, 0) + ?), downvotes = MAX(0, COALESCE(downvotes, 0) + ?) WHERE id = ?"
-        ).bind(upDelta, downDelta, id).run();
-      }
+
       const updated = await db.prepare("SELECT id, upvotes, COALESCE(downvotes, 0) AS downvotes FROM suggestions WHERE id = ?").bind(id).first();
-      return json({ ok: true, id, upvotes: updated ? updated.upvotes : 0, downvotes: updated ? updated.downvotes : 0 });
+      return json({
+        ok: true,
+        id,
+        upvotes: updated ? updated.upvotes : 0,
+        downvotes: updated ? updated.downvotes : 0,
+        myVote: nextDir
+      }, 200, extraHeaders);
     }
 
     // 5. Player Self-Service routes (Option A: Player ID + Personal Passcode)

@@ -9,6 +9,7 @@ const PASSCODES_STORAGE_KEY = "wow_alliance_passcodes_v1";
 const CUSTOM_HEROES_KEY = "wow_alliance_custom_heroes_v1";
 const SUGGESTIONS_STORAGE_KEY = "wow_alliance_suggestions_v1";
 const VOTED_SUG_STORAGE_KEY = "wow_alliance_sug_votes_v2";
+const VOTER_ID_STORAGE_KEY = "wow_alliance_voter_id_v1";
 const GEMINI_KEY_STORAGE = "wow_alliance_gemini_key";
 const DEFAULT_PIN = "2026";
 
@@ -2333,6 +2334,17 @@ function saveLocalSuggestions() {
   localStorage.setItem(SUGGESTIONS_STORAGE_KEY, JSON.stringify(suggestions));
 }
 
+function getVoterId() {
+  let vid = localStorage.getItem(VOTER_ID_STORAGE_KEY);
+  if (!vid || !/^[a-zA-Z0-9_-]{8,80}$/.test(vid)) {
+    vid = (typeof crypto !== "undefined" && crypto.randomUUID)
+      ? crypto.randomUUID()
+      : ("v_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 12));
+    localStorage.setItem(VOTER_ID_STORAGE_KEY, vid);
+  }
+  return vid;
+}
+
 function getSugVotesMap() {
   try { return JSON.parse(localStorage.getItem(VOTED_SUG_STORAGE_KEY) || "{}"); }
   catch (e) { return {}; }
@@ -2352,11 +2364,21 @@ const pendingSugVotes = new Set();
 
 async function syncSuggestions() {
   try {
-    const resp = await fetch("/api/suggestions", { cache: "no-store" });
+    const resp = await fetch("/api/suggestions", {
+      cache: "no-store",
+      headers: { "X-Voter-Id": getVoterId() }
+    });
     if (!resp.ok) return;
     const ct = resp.headers.get("content-type") || "";
     if (!ct.includes("application/json")) return;
     const data = await resp.json();
+    if (data.myVotes && typeof data.myVotes === "object") {
+      const merged = getSugVotesMap();
+      for (const [k, v] of Object.entries(data.myVotes)) {
+        if (v === "up" || v === "down") merged[k] = v;
+      }
+      localStorage.setItem(VOTED_SUG_STORAGE_KEY, JSON.stringify(merged));
+    }
     if (Array.isArray(data.suggestions)) {
       suggestions = data.suggestions;
       renderSuggestions();
@@ -2530,10 +2552,14 @@ document.getElementById("sugList").addEventListener("click", async e => {
 
     try {
       if (useLiveApi) {
-        await apiFetch(`suggestions/${id}/vote`, {
+        const res = await apiFetch(`suggestions/${id}/vote`, {
           method: "POST",
+          headers: { "X-Voter-Id": getVoterId() },
           body: JSON.stringify({ dir: next, prev })
         });
+        if (res && typeof res.myVote === "string") {
+          markSugVote(id, res.myVote);
+        }
         await syncSuggestions();
       } else {
         saveLocalSuggestions();
