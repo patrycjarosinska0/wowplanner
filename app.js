@@ -846,6 +846,8 @@ function stripAllianceTag(name) {
     const closeIdx = s.indexOf("]", tagIdx);
     if (closeIdx >= 0) s = s.slice(closeIdx + 1);
   }
+  // Remove trailing OCR artifacts from the "..." menu button on Chief Profile cards
+  s = s.replace(/\s*(\(\s*(?:see|eee|\.{2,3}|o{2,3})\s*\)|[•·\.]{3,}|[©®™])\s*$/gi, "");
   return s.replace(/\bR[1-5]\b/g, "").trim();
 }
 
@@ -880,17 +882,25 @@ function findMatchingPlayer(name, gameId = "") {
 
 function parsePowerStr(raw) {
   const s = String(raw || "").trim();
-  // Match billions (e.g. "1.2B", "1.3B", "1B") -> convert to millions
-  const bMatch = s.match(/(\d+(?:\.\d+)?)\s*B\b/i);
+  // 1. Billions (e.g. "1.2B", "1.3B", "1B"; also fix OCR-dropped dot like "12B" -> 1.2B = 1200M)
+  const bMatch = s.match(/(\d+(?:[.,]\d+)?)\s*B\b/i);
   if (bMatch) {
-    return Math.round(parseFloat(bMatch[1]) * 1000 * 10) / 10;
+    let val = parseFloat(bMatch[1].replace(",", "."));
+    if (val >= 10 && !bMatch[1].includes(".") && !bMatch[1].includes(",")) {
+      val = val / 10; // e.g. "12B" -> 1.2B (no player has >=10B)
+    }
+    return Math.round(val * 1000 * 10) / 10;
   }
-  // Match millions (e.g. "911.8M", "707M", "7.3M", "123.4M")
-  const mMatch = s.match(/(\d+(?:\.\d+)?)\s*M\b/i);
+  // 2. Millions (e.g. "542.1M", "493.2M", "707M", "7.3M"; WOS never shows >=1000M, so "4932M" -> 493.2M)
+  const mMatch = s.match(/(\d+(?:[.,]\d+)?)\s*M\b/i);
   if (mMatch) {
-    return Math.round(parseFloat(mMatch[1]) * 10) / 10;
+    let val = parseFloat(mMatch[1].replace(",", "."));
+    if (val >= 1000 && !mMatch[1].includes(".") && !mMatch[1].includes(",")) {
+      val = val / 10; // e.g. OCR missed decimal dot in "493.2M" -> "4932M" -> 493.2
+    }
+    return Math.round(val * 10) / 10;
   }
-  // Match full comma-separated power on Chief Profile (e.g. "456,512,340" -> 456.5M)
+  // 3. Full comma-separated power on Chief Profile (e.g. "493,215,000" -> 493.2M)
   const full = s.match(/\b(\d{1,3}(?:,\d{3}){2,3})\b/);
   if (full) {
     const n = parseInt(full[1].replace(/,/g, ""), 10);
@@ -898,11 +908,11 @@ function parsePowerStr(raw) {
       return Math.round((n / 1_000_000) * 10) / 10;
     }
   }
-  // Match plain decimal million near fist icon (e.g. "456.5")
-  const dec = s.match(/\b(\d{1,4}\.\d)\b/);
+  // 4. Plain decimal million near fist icon (e.g. "542.1")
+  const dec = s.match(/\b(\d{1,3}\.\d)\b/);
   if (dec) {
     const v = parseFloat(dec[1]);
-    if (v >= 0.5 && v <= 5000) return v;
+    if (v >= 0.5 && v < 1000) return v;
   }
   return 0;
 }
@@ -1004,16 +1014,18 @@ function loadImageFromFile(file) {
   });
 }
 
-function cropCanvasDataUrl(img, xFrac, yFrac, wFrac, hFrac) {
+function cropCanvasDataUrl(img, xFrac, yFrac, wFrac, hFrac, scale = 1.5) {
   const c = document.createElement("canvas");
   const sx = Math.floor(img.naturalWidth * xFrac);
   const sy = Math.floor(img.naturalHeight * yFrac);
   const sw = Math.floor(img.naturalWidth * wFrac);
   const sh = Math.floor(img.naturalHeight * hFrac);
-  c.width = sw;
-  c.height = sh;
+  c.width = Math.max(1, Math.floor(sw * scale));
+  c.height = Math.max(1, Math.floor(sh * scale));
   const ctx = c.getContext("2d");
-  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
   return c.toDataURL("image/png");
 }
 
@@ -1099,17 +1111,27 @@ async function analyzeWithOCR(files, shotType, heroOverride, troopOverride) {
 
     // Single-player Chief Profile / Gift Showcase screenshot -> extract ONLY 1 player!
     if (isProfile) {
-      const idMatch = text.match(/\bID\s*[:#]?\s*(\d{7,11})\b/i) || text.match(/\b(\d{8,10})\b/);
+      // Upscale the profile card text region (excluding the right-hand "..." button) for crisp decimals & exact name
+      const img = await loadImageFromFile(files[i]);
+      const cardUrl = cropCanvasDataUrl(img, 0.28, 0.36, 0.54, 0.32, 2.5);
+      const cardRes = await Tesseract.recognize(cardUrl, "eng");
+      const cardText = cardRes.data.text || "";
+      const cardLines = cardText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      const useText = cardLines.length >= 2 ? cardText : text;
+      const useLines = cardLines.length >= 2 ? cardLines : lines;
+
+      const idMatch = useText.match(/\bID\s*[:#]?\s*(\d{7,11})\b/i) || text.match(/\bID\s*[:#]?\s*(\d{7,11})\b/i) || useText.match(/\b(\d{8,10})\b/);
       const gameId = idMatch ? idMatch[1] : "";
 
       let name = "";
-      const tagLine = lines.find(l => /\[[^\]]{1,8}\]\s*\S+/.test(l) && !NON_PLAYER_LABELS.test(stripAllianceTag(l)));
+      const tagLine = useLines.find(l => /\[[^\]]{1,8}\]\s*\S+/.test(l) && !NON_PLAYER_LABELS.test(stripAllianceTag(l)))
+        || lines.find(l => /\[[^\]]{1,8}\]\s*\S+/.test(l) && !NON_PLAYER_LABELS.test(stripAllianceTag(l)));
       if (tagLine) {
         name = stripAllianceTag(tagLine);
       } else {
-        for (const l of lines) {
-          const c = stripAllianceTag(l).replace(/[^a-zA-Z0-9_\s~'\-\.]/g, "").trim();
-          if (c.length >= 2 && c.length <= 30 && !NON_PLAYER_LABELS.test(c) && !/^\d+$/.test(c) && !/\b(ID|Power|Kills|State|Alliance)\b/i.test(c)) {
+        for (const l of useLines) {
+          const c = stripAllianceTag(l);
+          if (c.length >= 2 && c.length <= 36 && !NON_PLAYER_LABELS.test(c) && !/^\d+$/.test(c) && !/\b(ID|Power|Kills|State|Alliance)\b/i.test(c)) {
             name = c;
             break;
           }
@@ -1117,13 +1139,13 @@ async function analyzeWithOCR(files, shotType, heroOverride, troopOverride) {
       }
 
       let power = 0;
-      for (const l of lines) {
+      for (const l of [...useLines, ...lines]) {
         if (/kills/i.test(l)) continue;
         const p = parsePowerStr(l);
         if (p >= 0.5 && p <= 5000) { power = p; break; }
       }
 
-      const fcMatch = text.match(/\bFC\s*(10|9|8|7|6|5)\b/i);
+      const fcMatch = (useText + " " + text).match(/\bFC\s*(10|9|8|7|6|5)\b/i);
       const fc = fcMatch ? `FC${fcMatch[1]}` : "";
 
       if (gameId || name) {
