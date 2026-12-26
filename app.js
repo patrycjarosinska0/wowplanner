@@ -1077,17 +1077,44 @@ function applyTroopOverrideObj(troopOverride) {
   const res = { tInf: "", tLan: "", tMm: "" };
   if (troopOverride === "ALL_T12") { res.tInf = "T12"; res.tLan = "T12"; res.tMm = "T12"; }
   else if (troopOverride === "ALL_T11") { res.tInf = "T11"; res.tLan = "T11"; res.tMm = "T11"; }
+  else if (troopOverride === "ALL_T10") { res.tInf = "T10"; res.tLan = "T10"; res.tMm = "T10"; }
   else if (troopOverride === "INF_T12") res.tInf = "T12";
   else if (troopOverride === "INF_T11") res.tInf = "T11";
+  else if (troopOverride === "INF_T10") res.tInf = "T10";
   else if (troopOverride === "LAN_T12") res.tLan = "T12";
   else if (troopOverride === "LAN_T11") res.tLan = "T11";
+  else if (troopOverride === "LAN_T10") res.tLan = "T10";
   else if (troopOverride === "MM_T12") res.tMm = "T12";
   else if (troopOverride === "MM_T11") res.tMm = "T11";
+  else if (troopOverride === "MM_T10") res.tMm = "T10";
   return res;
 }
 
 function troopRankVal(t) {
-  return t === "T12" ? 3 : t === "T11" ? 2 : t === "None" ? 1 : 0;
+  return t === "T12" ? 4 : t === "T11" ? 3 : t === "T10" ? 2 : t === "None" ? 1 : 0;
+}
+
+function parsePollOptionLabel(label) {
+  const s = String(label || "");
+  const out = { tInf: "", tLan: "", tMm: "", hero: "" };
+  const tier = /T12|Exh?alted/i.test(s) ? "T12"
+    : /T11|Helios/i.test(s) ? "T11"
+    : /T10|Regular|Apex/i.test(s) ? "T10"
+    : "";
+  if (tier) {
+    const hasInf = /Infantry|\bInf\b/i.test(s);
+    const hasLan = /Lancer|\bLan\b/i.test(s);
+    const hasMm  = /Marksman|\bMM\b/i.test(s);
+    if (hasInf) out.tInf = tier;
+    if (hasLan) out.tLan = tier;
+    if (hasMm)  out.tMm  = tier;
+    if (!hasInf && !hasLan && !hasMm && /all\s*troop/i.test(s)) {
+      out.tInf = tier; out.tLan = tier; out.tMm = tier;
+    }
+  }
+  const heroMatch = ALL_HEROES.find(h => s.toLowerCase().includes(h.toLowerCase()));
+  if (heroMatch) out.hero = heroMatch;
+  return out;
 }
 
 async function pickGeminiModel(apiKey) {
@@ -1122,19 +1149,25 @@ async function analyzeWithGemini(files, apiKey, shotType, heroOverride, troopOve
   status.textContent = "Connecting to Gemini Vision...";
   const modelId = await pickGeminiModel(apiKey);
 
+  const pollOptionMap = {};
+  const parsedScreens = [];
+
   for (let i = 0; i < files.length; i++) {
     status.textContent = `Analyzing screenshot ${i + 1} of ${files.length} with ${modelId}...`;
     const b64 = await fileToBase64(files[i]);
     const prompt = `Extract Whiteout Survival player data from this screenshot as strict JSON:
-{"screenType":"profile|roster|poll|troops","pollOption":null_or_1_to_7,"players":[{"playerId":"digits_or_empty","name":"string","rank":"R5|R4|R3|R2|R1|","powerM":number_in_millions,"fc":"FC10|FC9|...","tInf":"T12|T11|None|","tLan":"T12|T11|None|","tMm":"T12|T11|None|"}]}
+{"screenType":"profile|roster|poll_options|poll|troops","pollOption":null_or_number,"pollOptions":{"1":"option 1 text","2":"option 2 text"},"players":[{"playerId":"digits_or_empty","name":"string","rank":"R5|R4|R3|R2|R1|","powerM":number_in_millions,"fc":"FC10|FC9|...","tInf":"T12|T11|T10|None|","tLan":"T12|T11|T10|None|","tMm":"T12|T11|T10|None|"}]}
 CRITICAL RULES:
-1. If this is an Alliance Members 2-column grid screenshot, extract EVERY player card separately (both left and right columns). Assign the section rank banner above them (e.g. "R4 Da Bosses" -> rank "R4", "R3 Da Grunts" -> "R3", "R2 Da Fodder" -> "R2", "R1 Da Forgot" -> "R1", "R5" -> "R5") to every player below that banner until the next rank banner.
-2. If this is a Chief Profile screen (shows "Gift Showcase", "Chief Gear", "ID:", "Kills", etc.), there is ONLY ONE player on the entire screenshot. NEVER treat "Gift Showcase" or any UI label as a player!
-3. Alliance tags like "[WoW]" are NOT part of the name — extract ONLY what comes AFTER "[WoW]" on the same line (e.g. "[WoW] Cruciatum ϟ" -> "Cruciatum ϟ").
-4. NEVER translate, romanize, or invent characters in player names. Copy every player name verbatim in its exact original script (Korean Hangul, Japanese, Chinese, Arabic, Cyrillic, Latin, symbols, etc.). If a name is in Korean, keep it in Korean.
-5. Power is shown next to a fist icon or under the "Power" label: billions convert to millions ("1.2B" = 1200, "1.3B" = 1300, "1B" = 1000), millions stay as numbers ("911.8M" = 911.8, "707M" = 707, "7.3M" = 7.3), full numbers like "456,512,340" convert to 456.5. CRITICAL: NEVER confuse "Kills" (sword/skull icon or under the "Kills" label) with Power — completely ignore Kills and extract ONLY Power.
-6. Read the Furnace Level badge (e.g. golden 10 -> "FC10", orange 9 -> "FC9", purple 8 -> "FC8", etc.).
-7. Always extract numeric playerId if visible next to "ID:".
+1. If this is an "Alliance Vote" poll options screen (showing numbered options like "1 Infantry - T12 Exhalted", "2 Infantry - T11 Helios", "3 Infantry - T10 Regular", "4 Lancer - T12 Exhalted", etc.), set screenType="poll_options", fill "pollOptions" with every visible option number and its exact label, and leave "players": [].
+2. If this is a "Voted Members" screen ("The following member(s) selected option N in this round of voting"), set screenType="poll", set "pollOption": N (the integer), and extract EVERY player card (including their rank badge R5/R4/R3/R2/R1 on the avatar, exact name, power, and furnace level).
+3. If this is an Alliance Members 2-column grid screenshot, extract EVERY player card separately (both left and right columns). Assign the section rank banner above them (e.g. "R4 Da Bosses" -> "R4", "R3 Da Grunts" -> "R3", "R2 Da Fodder" -> "R2", "R1 Da Forgot" -> "R1", "R5" -> "R5") to every player below that banner until the next rank banner.
+4. If this is a Bear Rally / Battle Report / Rally Joiners screen showing troop tiers (T12/Exalted, T11/Helios, T10/Apex/Regular for Infantry, Lancer, Marksman), set screenType="troops" and extract each player's name and detected tInf/tLan/tMm tiers.
+5. If this is a Chief Profile screen (shows "Gift Showcase", "Chief Gear", "ID:", "Kills", etc.), there is ONLY ONE player on the entire screenshot. NEVER treat "Gift Showcase" or any UI label as a player!
+6. Alliance tags like "[WoW]" are NOT part of the name — extract ONLY what comes AFTER "[WoW]" on the same line (e.g. "[WoW] Cruciatum ϟ" -> "Cruciatum ϟ").
+7. NEVER translate, romanize, or invent characters in player names. Copy every player name verbatim in its exact original script (Korean Hangul, Japanese, Chinese, Arabic, Cyrillic, Latin, symbols, etc.). If a name is in Korean, keep it in Korean.
+8. Power is shown next to a fist icon or under the "Power" label: billions convert to millions ("1.2B" = 1200, "1.3B" = 1300, "1B" = 1000), millions stay as numbers ("911.8M" = 911.8, "707M" = 707, "7.3M" = 7.3), full numbers like "456,512,340" convert to 456.5. CRITICAL: NEVER confuse "Kills" (sword/skull icon or under the "Kills" label) with Power — completely ignore Kills and extract ONLY Power.
+9. Read the Furnace Level badge (e.g. golden 10 -> "FC10", orange 9 -> "FC9", purple 8 -> "FC8", etc.).
+10. Always extract numeric playerId if visible next to "ID:".
 Return ONLY valid JSON.`;
 
     const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`, {
@@ -1163,8 +1196,23 @@ Return ONLY valid JSON.`;
     const data = await resp.json();
     const txt = (data.candidates?.[0]?.content?.parts?.[0]?.text || "").replace(/```json|```/g, "").trim();
     const parsed = JSON.parse(txt);
-    const optHero = heroOverride || (parsed.pollOption >= 1 && parsed.pollOption <= 7 ? POLL_HEROES[parsed.pollOption - 1] : "");
-    const isHeroPoll = shotType === "poll" || (shotType === "auto" && parsed.screenType === "poll" && !troopOverride);
+    if (parsed.pollOptions && typeof parsed.pollOptions === "object") {
+      for (const [k, v] of Object.entries(parsed.pollOptions)) {
+        if (v) pollOptionMap[String(k).trim()] = String(v).trim();
+      }
+    }
+    parsedScreens.push(parsed);
+  }
+
+  for (const parsed of parsedScreens) {
+    if (parsed.screenType === "poll_options") continue;
+    const optKey = parsed.pollOption != null ? String(parsed.pollOption).trim() : "";
+    const mappedLabel = optKey ? (pollOptionMap[optKey] || "") : "";
+    const mapped = mappedLabel ? parsePollOptionLabel(mappedLabel) : { tInf: "", tLan: "", tMm: "", hero: "" };
+    const hasMappedTroops = !!(mapped.tInf || mapped.tLan || mapped.tMm);
+
+    const optHero = heroOverride || mapped.hero || (!hasMappedTroops && parsed.pollOption >= 1 && parsed.pollOption <= 7 ? POLL_HEROES[parsed.pollOption - 1] : "");
+    const isHeroPoll = shotType === "poll" || (shotType === "auto" && parsed.screenType === "poll" && !troopOverride && !hasMappedTroops && !!optHero);
     const rawPlayers = (parsed.screenType === "profile" || shotType === "profile")
       ? (parsed.players || []).slice(0, 1)
       : (parsed.players || []);
@@ -1178,9 +1226,9 @@ Return ONLY valid JSON.`;
         rank: pl.rank || "",
         power: Number(pl.powerM) || 0,
         fc: pl.fc || "",
-        tInf: ov.tInf || pl.tInf || "",
-        tLan: ov.tLan || pl.tLan || "",
-        tMm: ov.tMm || pl.tMm || "",
+        tInf: ov.tInf || mapped.tInf || pl.tInf || "",
+        tLan: ov.tLan || mapped.tLan || pl.tLan || "",
+        tMm: ov.tMm || mapped.tMm || pl.tMm || "",
         hero: isHeroPoll ? optHero : ""
       });
     }
@@ -1583,7 +1631,7 @@ function renderImportPreview() {
   const tierSelect = (i, field, val) => `
     <select class="mini-select" data-imp-idx="${i}" data-imp-field="${field}">
       <option value="">—</option>
-      ${["T12","T11","None"].map(t => `<option value="${t}" ${val === t ? "selected" : ""}>${t}</option>`).join("")}
+      ${["T12","T11","T10","None"].map(t => `<option value="${t}" ${val === t ? "selected" : ""}>${t}</option>`).join("")}
     </select>
   `;
 
