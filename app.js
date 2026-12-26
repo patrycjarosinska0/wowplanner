@@ -957,19 +957,80 @@ function addUploadedFiles(fileList) {
   renderThumbs();
 }
 
+let thumbUrls = [];
+let lightboxIdx = -1;
+
 function renderThumbs() {
   const grid = document.getElementById("thumbGrid");
+  thumbUrls.forEach(u => URL.revokeObjectURL(u));
+  thumbUrls = [];
   grid.innerHTML = "";
-  uploadedFiles.forEach(file => {
+  uploadedFiles.forEach((file, idx) => {
     const url = URL.createObjectURL(file);
+    thumbUrls.push(url);
     const div = document.createElement("div");
     div.className = "thumb-item";
+    div.title = "Click to view full screen";
     div.innerHTML = `<img src="${url}" alt="" /><div class="thumb-name">${esc(file.name)}</div>`;
+    div.addEventListener("click", () => openShotLightbox(idx));
     grid.appendChild(div);
   });
   document.getElementById("btnAnalyzeShots").disabled = uploadedFiles.length === 0;
-  document.getElementById("impStatus").textContent = uploadedFiles.length ? `${uploadedFiles.length} screenshot(s) ready to analyze.` : "";
+  document.getElementById("impStatus").textContent = uploadedFiles.length ? `${uploadedFiles.length} screenshot(s) ready to analyze (tap any thumbnail to view full screen).` : "";
 }
+
+function openShotLightbox(idx) {
+  if (!uploadedFiles.length || idx < 0 || idx >= uploadedFiles.length) return;
+  lightboxIdx = idx;
+  const lb = document.getElementById("shotLightbox");
+  const stage = document.getElementById("lightboxStage");
+  const img = document.getElementById("lightboxImg");
+  stage.classList.remove("zoomed");
+  img.src = thumbUrls[idx];
+  document.getElementById("lightboxTitle").textContent = `${idx + 1} / ${uploadedFiles.length} · ${uploadedFiles[idx].name}`;
+  document.getElementById("lightboxPrev").classList.toggle("hidden", uploadedFiles.length <= 1);
+  document.getElementById("lightboxNext").classList.toggle("hidden", uploadedFiles.length <= 1);
+  document.getElementById("lightboxZoom").textContent = "🔍 Zoom";
+  lb.classList.remove("hidden");
+  document.body.style.overflow = "hidden";
+}
+
+function closeShotLightbox() {
+  document.getElementById("shotLightbox").classList.add("hidden");
+  document.getElementById("lightboxStage").classList.remove("zoomed");
+  document.body.style.overflow = "";
+  lightboxIdx = -1;
+}
+
+function toggleShotLightboxZoom() {
+  const stage = document.getElementById("lightboxStage");
+  const zoomed = stage.classList.toggle("zoomed");
+  document.getElementById("lightboxZoom").textContent = zoomed ? "🔎 Fit" : "🔍 Zoom";
+}
+
+document.getElementById("lightboxClose").addEventListener("click", closeShotLightbox);
+document.getElementById("lightboxZoom").addEventListener("click", toggleShotLightboxZoom);
+document.getElementById("lightboxImg").addEventListener("click", e => {
+  e.stopPropagation();
+  toggleShotLightboxZoom();
+});
+document.getElementById("lightboxStage").addEventListener("click", e => {
+  if (e.target.id === "lightboxStage") closeShotLightbox();
+});
+document.getElementById("lightboxPrev").addEventListener("click", () => {
+  if (!uploadedFiles.length) return;
+  openShotLightbox((lightboxIdx - 1 + uploadedFiles.length) % uploadedFiles.length);
+});
+document.getElementById("lightboxNext").addEventListener("click", () => {
+  if (!uploadedFiles.length) return;
+  openShotLightbox((lightboxIdx + 1) % uploadedFiles.length);
+});
+document.addEventListener("keydown", e => {
+  if (lightboxIdx < 0) return;
+  if (e.key === "Escape") closeShotLightbox();
+  else if (e.key === "ArrowLeft" && uploadedFiles.length > 1) openShotLightbox((lightboxIdx - 1 + uploadedFiles.length) % uploadedFiles.length);
+  else if (e.key === "ArrowRight" && uploadedFiles.length > 1) openShotLightbox((lightboxIdx + 1) % uploadedFiles.length);
+});
 
 document.getElementById("btnClearShots").addEventListener("click", () => {
   uploadedFiles = [];

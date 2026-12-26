@@ -714,7 +714,23 @@
     </div>
   </div>
 
+  <!-- FULL-SCREEN SCREENSHOT LIGHTBOX -->
+  <div class="lightbox hidden" id="shotLightbox" role="dialog" aria-modal="true" aria-label="Full-screen screenshot viewer">
+    <div class="lightbox-bar">
+      <div class="lightbox-title" id="lightboxTitle"></div>
+      <div class="lightbox-actions">
+        <button type="button" class="btn btn-ghost btn-xs" id="lightboxPrev" title="Previous screenshot">‹ Prev</button>
+        <button type="button" class="btn btn-ghost btn-xs" id="lightboxNext" title="Next screenshot">Next ›</button>
+        <button type="button" class="btn btn-ghost btn-xs" id="lightboxZoom" title="Toggle zoom">🔍 Zoom</button>
+        <button type="button" class="icon-btn" id="lightboxClose" title="Close">✕</button>
+      </div>
+    </div>
+    <div class="lightbox-stage" id="lightboxStage">
+      <img id="lightboxImg" alt="Screenshot preview" />
+    </div>
+  </div>
+
   <script src="data.js"></script>
-  <script src="app.js?v=20261223c"></script>
+  <script src="app.js?v=20261226a"></script>
 </body>
 </html>
