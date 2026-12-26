@@ -1117,13 +1117,22 @@ function parsePollOptionLabel(label) {
   return out;
 }
 
-async function pickGeminiModel(apiKey) {
-  const fallbacks = ["gemini-flash-latest", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash-preview", "gemini-2.5-flash"];
+async function pickGeminiModels(apiKey) {
+  const preferred = [
+    "gemini-flash-latest",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3-flash-preview",
+    "gemini-flash-lite-latest",
+    "gemini-3.1-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite"
+  ];
   try {
     const resp = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
       headers: { "x-goog-api-key": apiKey }
     });
-    if (!resp.ok) return fallbacks[0];
+    if (!resp.ok) return preferred;
     const data = await resp.json();
     const models = (data.models || [])
       .filter(m => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes("generateContent"))
@@ -1131,14 +1140,48 @@ async function pickGeminiModel(apiKey) {
     const flashModels = models.filter(id =>
       /^gemini-.*flash/i.test(id) && !/image|tts|audio|live|embedding|robotics|computer-use/i.test(id)
     );
-    for (const pref of fallbacks) {
-      if (flashModels.includes(pref)) return pref;
+    const ordered = [];
+    for (const pref of preferred) {
+      if (flashModels.includes(pref) && !ordered.includes(pref)) ordered.push(pref);
     }
-    if (flashModels.length) return flashModels[flashModels.length - 1];
-    const anyGemini = models.find(id => /^gemini-/i.test(id) && !/image|tts|embedding/i.test(id));
-    if (anyGemini) return anyGemini;
+    for (const m of flashModels.reverse()) {
+      if (!ordered.includes(m)) ordered.push(m);
+    }
+    if (ordered.length) return ordered;
   } catch (e) {}
-  return fallbacks[0];
+  return preferred;
+}
+
+async function callGeminiWithFallback(models, apiKey, bodyObj, statusEl, shotLabel) {
+  let lastErr = null;
+  const maxTry = Math.min(models.length, 4);
+  for (let mIdx = 0; mIdx < maxTry; mIdx++) {
+    const modelId = models[mIdx];
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      statusEl.textContent = attempt === 1
+        ? `Analyzing ${shotLabel} with ${modelId}...`
+        : `Model busy — retrying ${shotLabel} with ${modelId}...`;
+      const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey
+        },
+        body: JSON.stringify(bodyObj)
+      });
+      if (resp.ok) return await resp.json();
+      const errBody = await resp.json().catch(() => ({}));
+      const detail = errBody?.error?.message || `HTTP ${resp.status}`;
+      lastErr = new Error(`Gemini API error (${resp.status}): ${detail}`);
+      if (resp.status === 503 || resp.status === 429) {
+        await new Promise(r => setTimeout(r, 1800));
+        continue;
+      }
+      if (resp.status === 404) break; // try next model immediately
+      throw lastErr; // 400/401/403 etc. — don't retry
+    }
+  }
+  throw lastErr || new Error("All Gemini models are temporarily busy. Please try again in a moment.");
 }
 
 async function analyzeWithGemini(files, apiKey, shotType, heroOverride, troopOverride) {
@@ -1147,13 +1190,12 @@ async function analyzeWithGemini(files, apiKey, shotType, heroOverride, troopOve
   const ov = applyTroopOverrideObj(troopOverride);
 
   status.textContent = "Connecting to Gemini Vision...";
-  const modelId = await pickGeminiModel(apiKey);
+  const modelList = await pickGeminiModels(apiKey);
 
   const pollOptionMap = {};
   const parsedScreens = [];
 
   for (let i = 0; i < files.length; i++) {
-    status.textContent = `Analyzing screenshot ${i + 1} of ${files.length} with ${modelId}...`;
     const b64 = await fileToBase64(files[i]);
     const prompt = `Extract Whiteout Survival player data from this screenshot as strict JSON:
 {"screenType":"profile|roster|poll_options|poll|troops","pollOption":null_or_number,"pollOptions":{"1":"option 1 text","2":"option 2 text"},"players":[{"playerId":"digits_or_empty","name":"string","rank":"R5|R4|R3|R2|R1|","powerM":number_in_millions,"fc":"FC10|FC9|...","tInf":"T12|T11|T10|None|","tLan":"T12|T11|T10|None|","tMm":"T12|T11|T10|None|"}]}
@@ -1170,13 +1212,10 @@ CRITICAL RULES:
 10. Always extract numeric playerId if visible next to "ID:".
 Return ONLY valid JSON.`;
 
-    const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey
-      },
-      body: JSON.stringify({
+    const data = await callGeminiWithFallback(
+      modelList,
+      apiKey,
+      {
         contents: [{
           parts: [
             { text: prompt },
@@ -1186,14 +1225,10 @@ Return ONLY valid JSON.`;
         generationConfig: {
           responseMimeType: "application/json"
         }
-      })
-    });
-    if (!resp.ok) {
-      const errBody = await resp.json().catch(() => ({}));
-      const detail = errBody?.error?.message || `HTTP ${resp.status}`;
-      throw new Error(`Gemini API error (${resp.status}): ${detail}`);
-    }
-    const data = await resp.json();
+      },
+      status,
+      `screenshot ${i + 1} of ${files.length}`
+    );
     const txt = (data.candidates?.[0]?.content?.parts?.[0]?.text || "").replace(/```json|```/g, "").trim();
     const parsed = JSON.parse(txt);
     if (parsed.pollOptions && typeof parsed.pollOptions === "object") {
