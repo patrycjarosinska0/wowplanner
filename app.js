@@ -1122,11 +1122,14 @@ function applyTroopOverrideObj(troopOverride) {
   else if (troopOverride === "MM_T12") res.tMm = "T12";
   else if (troopOverride === "MM_T11") res.tMm = "T11";
   else if (troopOverride === "MM_T10") res.tMm = "T10";
+  else if (troopOverride === "INF_OTHER") res.tInf = "Other";
+  else if (troopOverride === "LAN_OTHER") res.tLan = "Other";
+  else if (troopOverride === "MM_OTHER") res.tMm = "Other";
   return res;
 }
 
 function troopRankVal(t) {
-  return t === "T12" ? 4 : t === "T11" ? 3 : t === "T10" ? 2 : t === "None" ? 1 : 0;
+  return t === "T12" ? 5 : t === "T11" ? 4 : t === "T10" ? 3 : t === "Other" ? 2 : t === "None" ? 1 : 0;
 }
 
 function parsePollOptionLabel(label) {
@@ -1244,22 +1247,28 @@ async function analyzeWithGemini(files, apiKey, shotType, heroOverride, troopOve
   for (let i = 0; i < files.length; i++) {
     const { b64, mime } = await fileToBase64(files[i]);
     const prompt = `Extract Whiteout Survival player data from this screenshot as strict JSON:
-{"screenType":"profile|roster|poll_options|poll|troops|battle_report","pollOption":null_or_number,"pollOptions":{"1":"option 1 text"},"battleReport":{"wowSide":"left|right|","wowName":"","left":{"tInf":"T12|T11|T10|","tLan":"T12|T11|T10|","tMm":"T12|T11|T10|","fc":"FC10|FC9|..."},"right":{"tInf":"T12|T11|T10|","tLan":"T12|T11|T10|","tMm":"T12|T11|T10|","fc":"FC10|FC9|..."}},"players":[{"playerId":"digits_or_empty","name":"string","rank":"R5|R4|R3|R2|R1|","powerM":number_in_millions,"fc":"FC10|FC9|...","tInf":"T12|T11|T10|None|","tLan":"T12|T11|T10|None|","tMm":"T12|T11|T10|None|"}]}
+{"screenType":"profile|roster|poll_options|poll|troops|battle_report","pollOption":null_or_number,"pollOptions":{"1":"option 1 text"},"battleReport":{"wowSide":"left|right|","wowName":"","left":{"tInf":"T12|T11|T10|Other|","tLan":"T12|T11|T10|Other|","tMm":"T12|T11|T10|Other|","fc":"FC10|FC9|..."},"right":{"tInf":"T12|T11|T10|Other|","tLan":"T12|T11|T10|Other|","tMm":"T12|T11|T10|Other|","fc":"FC10|FC9|..."}},"players":[{"playerId":"digits_or_empty","name":"string","rank":"R5|R4|R3|R2|R1|","powerM":number_in_millions,"fc":"FC10|FC9|...","tInf":"T12|T11|T10|Other|None|","tLan":"T12|T11|T10|Other|None|","tMm":"T12|T11|T10|Other|None|"}]}
 CRITICAL RULES:
 1. BATTLE REPORT (Mail / Chief Gear Comparison / Hero Comparison / Expert Comparison / Troop Power Comparison / Stat Bonuses):
    - Set screenType="battle_report" and leave "players": [].
    - CASE-SENSITIVE ALLIANCE CHECK: Our alliance tag is EXACTLY "[WoW]" (capital W, lowercase o, capital W). NEVER match "[wOw]", "[WOW]", "[wow]", or any other alliance!
    - If player names/avatars are visible at the top (left vs right), find which side has the EXACT case-sensitive "[WoW]" tag. Set battleReport.wowSide to "left" or "right" and battleReport.wowName to ONLY the name after "[WoW]" (e.g. "[WoW]Revan" -> "Revan"). Completely ignore the enemy player (e.g. "[wOw]Sion").
-   - If "Troop Power Comparison" troop portraits are visible (left side vs right side), read each side's troop tiers from the portraits ("Lv. 12.0" -> "T12", "Lv. 11.0" -> "T11", "Lv. 10.0" -> "T10"; shield/helmet/red armor = Infantry, polearm/lance = Lancer, bow/goggles = Marksman; if 3 red Lv. 12.0 portraits appear in order, they are Infantry, Lancer, Marksman) and their FC badge (e.g. 10 -> "FC10", 8 -> "FC8") into battleReport.left and battleReport.right.
-2. If this is an "Alliance Vote" poll options screen (showing numbered options like "1 Infantry - T12 Exhalted", "2 Infantry - T11 Helios", "3 Infantry - T10 Regular", "4 Lancer - T12 Exhalted", etc.), set screenType="poll_options", fill "pollOptions" with every visible option number and its exact label, and leave "players": [].
-3. If this is a "Voted Members" screen ("The following member(s) selected option N in this round of voting"), set screenType="poll", set "pollOption": N (the integer), and extract EVERY player card (including their rank badge R5/R4/R3/R2/R1 on the avatar, exact name, power, and furnace level).
-4. If this is an Alliance Members 2-column grid screenshot, extract EVERY player card separately (both left and right columns). Assign the section rank banner above them (e.g. "R4 Da Bosses" -> "R4", "R3 Da Grunts" -> "R3", "R2 Da Fodder" -> "R2", "R1 Da Forgot" -> "R1", "R5" -> "R5") to every player below that banner until the next rank banner. If NO rank banner is visible above the top cards, leave rank as "" (empty string) for those top cards — do NOT guess!
-5. If this is a Chief Profile screen (shows "Gift Showcase", "Chief Gear", "ID:", "Kills", etc.), there is ONLY ONE player on the entire screenshot. NEVER treat "Gift Showcase" or any UI label as a player!
-6. Alliance tags like "[WoW]" are NOT part of the name — extract ONLY what comes AFTER "[WoW]" on the same line (e.g. "[WoW] Cruciatum ϟ" -> "Cruciatum ϟ").
-7. NEVER translate, romanize, or invent characters in player names. Copy every player name verbatim in its exact original script (Korean Hangul, Japanese, Chinese, Arabic, Cyrillic, Latin, symbols, etc.). If a name is in Korean, keep it in Korean.
-8. Power is shown next to a fist icon or under the "Power" label: billions convert to millions ("1.2B" = 1200, "1.3B" = 1300, "1B" = 1000), millions stay as numbers ("911.8M" = 911.8, "707M" = 707, "7.3M" = 7.3), full numbers like "456,512,340" convert to 456.5. CRITICAL: NEVER confuse "Kills" (sword/skull icon or under the "Kills" label) with Power — completely ignore Kills and extract ONLY Power.
-9. Read the Furnace Level badge (e.g. golden 10 -> "FC10", orange 9 -> "FC9", purple 8 -> "FC8", etc.).
-10. Always extract numeric playerId if visible next to "ID:".
+   - If "Troop Power Comparison" troop portraits are visible (left side vs right side), read each side's troop tiers from the portraits ("Lv. 12.0" / XII -> "T12", "Lv. 11.0" / XI -> "T11", "Lv. 10.0" / X -> "T10"; if Lv. 9.0 / IX or lower, or unrecognized, or mixed tiers for the same troop type -> "Other") and their FC badge (e.g. 10 -> "FC10", 9 -> "FC9", 8 -> "FC8") into battleReport.left and battleReport.right.
+2. BEAR RALLY / RALLY TEAM SCREEN (e.g. "Raging Bear", "Rallying", "Team: ...", showing a player like "[WoW]iorda74" with troop icons like "Helios Marksman", "Apex Infantry", "Apex Lancer", "Apex Marksman"):
+   - Set screenType="troops" and extract each "[WoW]" player's name (ONLY exact case-sensitive "[WoW]"), Furnace Level badge on their troop icons (e.g. 9 -> "FC9", 10 -> "FC10"), and troop tiers:
+     - XII / Exalted / Exhalted -> "T12"
+     - XI / Helios -> "T11"
+     - X / Apex / Regular -> "T10"
+     - MIXED tiers for the SAME troop type (e.g. BOTH "Helios Marksman" XI AND "Apex Marksman" X for the same player) OR IX or lower (IX, VIII, VII...) OR unrecognized Roman numeral -> "Other"!
+3. If this is an "Alliance Vote" poll options screen (showing numbered options like "1 Infantry - T12 Exhalted", "2 Infantry - T11 Helios", "3 Infantry - T10 Regular", "4 Lancer - T12 Exhalted", etc.), set screenType="poll_options", fill "pollOptions" with every visible option number and its exact label, and leave "players": [].
+4. If this is a "Voted Members" screen ("The following member(s) selected option N in this round of voting"), set screenType="poll", set "pollOption": N (the integer), and extract EVERY player card (including their rank badge R5/R4/R3/R2/R1 on the avatar, exact name, power, and furnace level).
+5. If this is an Alliance Members 2-column grid screenshot, extract EVERY player card separately (both left and right columns). Assign the section rank banner above them (e.g. "R4 Da Bosses" -> "R4", "R3 Da Grunts" -> "R3", "R2 Da Fodder" -> "R2", "R1 Da Forgot" -> "R1", "R5" -> "R5") to every player below that banner until the next rank banner. If NO rank banner is visible above the top cards, leave rank as "" (empty string) for those top cards — do NOT guess!
+6. If this is a Chief Profile screen (shows "Gift Showcase", "Chief Gear", "ID:", "Kills", etc.), there is ONLY ONE player on the entire screenshot. NEVER treat "Gift Showcase" or any UI label as a player!
+7. Alliance tags like "[WoW]" are NOT part of the name — extract ONLY what comes AFTER "[WoW]" on the same line (e.g. "[WoW] Cruciatum ϟ" -> "Cruciatum ϟ").
+8. NEVER translate, romanize, or invent characters in player names. Copy every player name verbatim in its exact original script (Korean Hangul, Japanese, Chinese, Arabic, Cyrillic, Latin, symbols, etc.). If a name is in Korean, keep it in Korean.
+9. Power is shown next to a fist icon or under the "Power" label: billions convert to millions ("1.2B" = 1200, "1.3B" = 1300, "1B" = 1000), millions stay as numbers ("911.8M" = 911.8, "707M" = 707, "7.3M" = 7.3), full numbers like "456,512,340" convert to 456.5. CRITICAL: NEVER confuse "Kills" (sword/skull icon or under the "Kills" label) with Power — completely ignore Kills and extract ONLY Power.
+10. Read the Furnace Level badge (e.g. golden 10 -> "FC10", orange 9 -> "FC9", purple 8 -> "FC8", etc.).
+11. Always extract numeric playerId if visible next to "ID:".
 Return ONLY valid JSON.`;
 
     const data = await callGeminiWithFallback(
@@ -1656,9 +1665,9 @@ function computeRowDiff(r, match) {
     diffs.push(`Power ${fmtPower(match.power)}→${fmtPower(r.power)}`);
   }
   if (r.fc && fcNum(r.fc) > fcNum(match.fc)) diffs.push(`FC ${match.fc || "—"}→${r.fc}`);
-  if (r.tInf && troopRankVal(r.tInf) > troopRankVal(match.tInf)) diffs.push(`Inf ${r.tInf}`);
-  if (r.tLan && troopRankVal(r.tLan) > troopRankVal(match.tLan)) diffs.push(`Lan ${r.tLan}`);
-  if (r.tMm  && troopRankVal(r.tMm)  > troopRankVal(match.tMm))  diffs.push(`MM ${r.tMm}`);
+  if (r.tInf && r.tInf !== match.tInf && (r.tInf === "Other" || troopRankVal(r.tInf) > troopRankVal(match.tInf))) diffs.push(`Inf ${r.tInf}`);
+  if (r.tLan && r.tLan !== match.tLan && (r.tLan === "Other" || troopRankVal(r.tLan) > troopRankVal(match.tLan))) diffs.push(`Lan ${r.tLan}`);
+  if (r.tMm  && r.tMm  !== match.tMm  && (r.tMm  === "Other" || troopRankVal(r.tMm)  > troopRankVal(match.tMm)))  diffs.push(`MM ${r.tMm}`);
   if (r.hero && (match.heroes || {})[r.hero] !== "Yes") diffs.push(`+${r.hero} MAX`);
   return diffs;
 }
@@ -1751,7 +1760,7 @@ function renderImportPreview() {
   const tierSelect = (i, field, val) => `
     <select class="mini-select" data-imp-idx="${i}" data-imp-field="${field}">
       <option value="">—</option>
-      ${["T12","T11","T10","None"].map(t => `<option value="${t}" ${val === t ? "selected" : ""}>${t}</option>`).join("")}
+      ${["T12","T11","T10","Other","None"].map(t => `<option value="${t}" ${val === t ? "selected" : ""}>${t}</option>`).join("")}
     </select>
   `;
 
@@ -1843,9 +1852,9 @@ document.getElementById("btnApplyImport").addEventListener("click", () => {
         if (r.rank) { existing.rank = r.rank; existing.rankTitle = RANK_META[r.rank]?.label || r.rank; }
         if (r.power > 0) existing.power = r.power;
         if (r.fc && fcNum(r.fc) >= fcNum(existing.fc)) existing.fc = r.fc;
-        if (r.tInf && troopRankVal(r.tInf) >= troopRankVal(existing.tInf)) existing.tInf = r.tInf;
-        if (r.tLan && troopRankVal(r.tLan) >= troopRankVal(existing.tLan)) existing.tLan = r.tLan;
-        if (r.tMm && troopRankVal(r.tMm) >= troopRankVal(existing.tMm)) existing.tMm = r.tMm;
+        if (r.tInf && (r.tInf === "Other" || troopRankVal(r.tInf) >= troopRankVal(existing.tInf))) existing.tInf = r.tInf;
+        if (r.tLan && (r.tLan === "Other" || troopRankVal(r.tLan) >= troopRankVal(existing.tLan))) existing.tLan = r.tLan;
+        if (r.tMm && (r.tMm === "Other" || troopRankVal(r.tMm) >= troopRankVal(existing.tMm))) existing.tMm = r.tMm;
         if (r.hero) {
           existing.heroes = existing.heroes || {};
           existing.heroes[r.hero] = "Yes";
