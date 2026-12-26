@@ -11,6 +11,7 @@ const SUGGESTIONS_STORAGE_KEY = "wow_alliance_suggestions_v1";
 const VOTED_SUG_STORAGE_KEY = "wow_alliance_sug_votes_v2";
 const VOTER_ID_STORAGE_KEY = "wow_alliance_voter_id_v1";
 const GEMINI_KEY_STORAGE = "wow_alliance_gemini_key";
+const ENGINE_STORAGE_KEY = "wow_alliance_imp_engine_v1";
 const DEFAULT_PIN = "2026";
 
 const POLL_HEROES = ["Renee", "Mia", "Hendrick", "Gatot", "Norah", "Reina", "Patrick"];
@@ -930,11 +931,15 @@ const dropzone = document.getElementById("dropzone");
 const fileInput = document.getElementById("fileInput");
 
 document.getElementById("impEngine").addEventListener("change", e => {
+  localStorage.setItem(ENGINE_STORAGE_KEY, e.target.value);
   document.getElementById("geminiKeyWrap").classList.toggle("hidden", e.target.value !== "gemini");
 });
 
 const savedGemKey = localStorage.getItem(GEMINI_KEY_STORAGE);
 if (savedGemKey) document.getElementById("impGeminiKey").value = savedGemKey;
+const savedEngine = localStorage.getItem(ENGINE_STORAGE_KEY) || (savedGemKey ? "gemini" : "ocr");
+document.getElementById("impEngine").value = savedEngine;
+document.getElementById("geminiKeyWrap").classList.toggle("hidden", savedEngine !== "gemini");
 
 dropzone.addEventListener("click", () => fileInput.click());
 dropzone.addEventListener("dragover", e => { e.preventDefault(); dropzone.classList.add("dragover"); });
@@ -1008,7 +1013,13 @@ function fileToBase64(file) {
   });
 }
 
-const NON_PLAYER_LABELS = /^(gift\s*showcase|chief\s*profile|chief\s*gear|hero\s*gear|island|pets?|likes?|kills?|alliance|power|furnace|state|voted\s*members|alliance\s*members|personal\s*info|troops?|arena|online|offline|da\s*(bosses|grunts|fodder|forgot)|copy|share|more)$/i;
+const NON_PLAYER_LABELS = /^(gift\s*showcase|chief\s*profile|chief\s*gear|hero\s*gear|island|pets?|likes?|kills?|alliance|power|furnace|state|voted\s*members|alliance\s*members|personal\s*info|troops?|arena|online|offline|da\s*(bosses|grunts|fodder|forgot)|copy|share|more|left\s*player|right\s*player|attacker|defender|enemy|unknown|player\s*\d+)$/i;
+
+function isOtherAllianceTag(rawName) {
+  const m = String(rawName || "").match(/\[([^\]]{1,8})\]/);
+  if (!m) return false;
+  return m[1] !== "WoW"; // strict case-sensitive: ONLY [WoW] belongs to our alliance, NOT [wOw] etc.
+}
 
 function stripAllianceTag(name) {
   let s = String(name || "").trim();
@@ -1326,6 +1337,7 @@ Return ONLY valid JSON.`;
       : (parsed.players || []);
 
     for (const pl of rawPlayers) {
+      if (isOtherAllianceTag(pl.name)) continue;
       const cleanName = stripAllianceTag(pl.name || "");
       if (!cleanName || NON_PLAYER_LABELS.test(cleanName)) continue;
       results.push({
