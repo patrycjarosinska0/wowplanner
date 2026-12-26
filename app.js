@@ -1233,12 +1233,16 @@ async function analyzeWithGemini(files, apiKey, shotType, heroOverride, troopOve
   for (let i = 0; i < files.length; i++) {
     const { b64, mime } = await fileToBase64(files[i]);
     const prompt = `Extract Whiteout Survival player data from this screenshot as strict JSON:
-{"screenType":"profile|roster|poll_options|poll|troops","pollOption":null_or_number,"pollOptions":{"1":"option 1 text","2":"option 2 text"},"players":[{"playerId":"digits_or_empty","name":"string","rank":"R5|R4|R3|R2|R1|","powerM":number_in_millions,"fc":"FC10|FC9|...","tInf":"T12|T11|T10|None|","tLan":"T12|T11|T10|None|","tMm":"T12|T11|T10|None|"}]}
+{"screenType":"profile|roster|poll_options|poll|troops|battle_report","pollOption":null_or_number,"pollOptions":{"1":"option 1 text"},"battleReport":{"wowSide":"left|right|","wowName":"","left":{"tInf":"T12|T11|T10|","tLan":"T12|T11|T10|","tMm":"T12|T11|T10|","fc":"FC10|FC9|..."},"right":{"tInf":"T12|T11|T10|","tLan":"T12|T11|T10|","tMm":"T12|T11|T10|","fc":"FC10|FC9|..."}},"players":[{"playerId":"digits_or_empty","name":"string","rank":"R5|R4|R3|R2|R1|","powerM":number_in_millions,"fc":"FC10|FC9|...","tInf":"T12|T11|T10|None|","tLan":"T12|T11|T10|None|","tMm":"T12|T11|T10|None|"}]}
 CRITICAL RULES:
-1. If this is an "Alliance Vote" poll options screen (showing numbered options like "1 Infantry - T12 Exhalted", "2 Infantry - T11 Helios", "3 Infantry - T10 Regular", "4 Lancer - T12 Exhalted", etc.), set screenType="poll_options", fill "pollOptions" with every visible option number and its exact label, and leave "players": [].
-2. If this is a "Voted Members" screen ("The following member(s) selected option N in this round of voting"), set screenType="poll", set "pollOption": N (the integer), and extract EVERY player card (including their rank badge R5/R4/R3/R2/R1 on the avatar, exact name, power, and furnace level).
-3. If this is an Alliance Members 2-column grid screenshot, extract EVERY player card separately (both left and right columns). Assign the section rank banner above them (e.g. "R4 Da Bosses" -> "R4", "R3 Da Grunts" -> "R3", "R2 Da Fodder" -> "R2", "R1 Da Forgot" -> "R1", "R5" -> "R5") to every player below that banner until the next rank banner. If NO rank banner is visible above the top cards, leave rank as "" (empty string) for those top cards — do NOT guess!
-4. If this is a Bear Rally / Battle Report / Rally Joiners screen showing troop tiers (T12/Exalted, T11/Helios, T10/Apex/Regular for Infantry, Lancer, Marksman), set screenType="troops" and extract each player's name and detected tInf/tLan/tMm tiers.
+1. BATTLE REPORT (Mail / Chief Gear Comparison / Hero Comparison / Expert Comparison / Troop Power Comparison / Stat Bonuses):
+   - Set screenType="battle_report" and leave "players": [].
+   - CASE-SENSITIVE ALLIANCE CHECK: Our alliance tag is EXACTLY "[WoW]" (capital W, lowercase o, capital W). NEVER match "[wOw]", "[WOW]", "[wow]", or any other alliance!
+   - If player names/avatars are visible at the top (left vs right), find which side has the EXACT case-sensitive "[WoW]" tag. Set battleReport.wowSide to "left" or "right" and battleReport.wowName to ONLY the name after "[WoW]" (e.g. "[WoW]Revan" -> "Revan"). Completely ignore the enemy player (e.g. "[wOw]Sion").
+   - If "Troop Power Comparison" troop portraits are visible (left side vs right side), read each side's troop tiers from the portraits ("Lv. 12.0" -> "T12", "Lv. 11.0" -> "T11", "Lv. 10.0" -> "T10"; shield/helmet/red armor = Infantry, polearm/lance = Lancer, bow/goggles = Marksman; if 3 red Lv. 12.0 portraits appear in order, they are Infantry, Lancer, Marksman) and their FC badge (e.g. 10 -> "FC10", 8 -> "FC8") into battleReport.left and battleReport.right.
+2. If this is an "Alliance Vote" poll options screen (showing numbered options like "1 Infantry - T12 Exhalted", "2 Infantry - T11 Helios", "3 Infantry - T10 Regular", "4 Lancer - T12 Exhalted", etc.), set screenType="poll_options", fill "pollOptions" with every visible option number and its exact label, and leave "players": [].
+3. If this is a "Voted Members" screen ("The following member(s) selected option N in this round of voting"), set screenType="poll", set "pollOption": N (the integer), and extract EVERY player card (including their rank badge R5/R4/R3/R2/R1 on the avatar, exact name, power, and furnace level).
+4. If this is an Alliance Members 2-column grid screenshot, extract EVERY player card separately (both left and right columns). Assign the section rank banner above them (e.g. "R4 Da Bosses" -> "R4", "R3 Da Grunts" -> "R3", "R2 Da Fodder" -> "R2", "R1 Da Forgot" -> "R1", "R5" -> "R5") to every player below that banner until the next rank banner. If NO rank banner is visible above the top cards, leave rank as "" (empty string) for those top cards — do NOT guess!
 5. If this is a Chief Profile screen (shows "Gift Showcase", "Chief Gear", "ID:", "Kills", etc.), there is ONLY ONE player on the entire screenshot. NEVER treat "Gift Showcase" or any UI label as a player!
 6. Alliance tags like "[WoW]" are NOT part of the name — extract ONLY what comes AFTER "[WoW]" on the same line (e.g. "[WoW] Cruciatum ϟ" -> "Cruciatum ϟ").
 7. NEVER translate, romanize, or invent characters in player names. Copy every player name verbatim in its exact original script (Korean Hangul, Japanese, Chinese, Arabic, Cyrillic, Latin, symbols, etc.). If a name is in Korean, keep it in Korean.
@@ -1274,8 +1278,42 @@ Return ONLY valid JSON.`;
     parsedScreens.push(parsed);
   }
 
+  // Merge Battle Report screenshots in the batch (top header + scrolled Troop Power Comparison)
+  const battleScreens = parsedScreens.filter(p => p.screenType === "battle_report" && p.battleReport);
+  if (battleScreens.length) {
+    let wowSide = "";
+    let wowName = "";
+    for (const bs of battleScreens) {
+      const br = bs.battleReport;
+      if (br.wowSide === "left" || br.wowSide === "right") wowSide = br.wowSide;
+      if (br.wowName) wowName = stripAllianceTag(br.wowName);
+    }
+    if (wowSide && wowName) {
+      let tInf = "", tLan = "", tMm = "", fc = "";
+      for (const bs of battleScreens) {
+        const sideData = bs.battleReport?.[wowSide];
+        if (!sideData) continue;
+        if (sideData.tInf && troopRankVal(sideData.tInf) > troopRankVal(tInf)) tInf = sideData.tInf;
+        if (sideData.tLan && troopRankVal(sideData.tLan) > troopRankVal(tLan)) tLan = sideData.tLan;
+        if (sideData.tMm  && troopRankVal(sideData.tMm)  > troopRankVal(tMm))  tMm  = sideData.tMm;
+        if (sideData.fc   && fcNum(sideData.fc) > fcNum(fc)) fc = sideData.fc;
+      }
+      results.push({
+        playerId: "",
+        name: wowName,
+        rank: "",
+        power: 0,
+        fc,
+        tInf: ov.tInf || tInf,
+        tLan: ov.tLan || tLan,
+        tMm: ov.tMm || tMm,
+        hero: ""
+      });
+    }
+  }
+
   for (const parsed of parsedScreens) {
-    if (parsed.screenType === "poll_options") continue;
+    if (parsed.screenType === "poll_options" || parsed.screenType === "battle_report") continue;
     const optKey = parsed.pollOption != null ? String(parsed.pollOption).trim() : "";
     const mappedLabel = optKey ? (pollOptionMap[optKey] || "") : "";
     const mapped = mappedLabel ? parsePollOptionLabel(mappedLabel) : { tInf: "", tLan: "", tMm: "", hero: "" };
