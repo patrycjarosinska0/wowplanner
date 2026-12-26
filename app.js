@@ -976,11 +976,35 @@ document.getElementById("btnClearShots").addEventListener("click", () => {
 });
 
 function fileToBase64(file) {
+  // Resize huge phone screenshots (>1400px) to crisp JPEG so mobile uploads & Gemini Vision finish in ~2s
   return new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(r.result.split(",")[1]);
-    r.onerror = reject;
-    r.readAsDataURL(file);
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const maxDim = 1400;
+      let w = img.naturalWidth, h = img.naturalHeight;
+      if (w > maxDim || h > maxDim) {
+        const scale = maxDim / Math.max(w, h);
+        w = Math.round(w * scale);
+        h = Math.round(h * scale);
+      }
+      const c = document.createElement("canvas");
+      c.width = w;
+      c.height = h;
+      const ctx = c.getContext("2d");
+      ctx.drawImage(img, 0, 0, w, h);
+      const dataUrl = c.toDataURL("image/jpeg", 0.88);
+      resolve({ b64: dataUrl.split(",")[1], mime: "image/jpeg" });
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      const r = new FileReader();
+      r.onload = () => resolve({ b64: r.result.split(",")[1], mime: file.type || "image/jpeg" });
+      r.onerror = reject;
+      r.readAsDataURL(file);
+    };
+    img.src = url;
   });
 }
 
@@ -1119,14 +1143,15 @@ function parsePollOptionLabel(label) {
 
 async function pickGeminiModels(apiKey) {
   const preferred = [
-    "gemini-flash-latest",
-    "gemini-3.8-flash",
-    "gemini-3.6-flash",
-    "gemini-3-flash-preview",
-    "gemini-flash-lite-latest",
     "gemini-3.1-flash-lite",
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite"
+    "gemini-3.1-flash-lite-preview",
+    "gemini-3.5-flash-lite",
+    "gemini-3.5-flash",
+    "gemini-3.6-flash",
+    "gemini-3.7-flash",
+    "gemini-3.8-flash",
+    "gemini-flash-lite-latest",
+    "gemini-flash-latest"
   ];
   try {
     const resp = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
@@ -1138,7 +1163,7 @@ async function pickGeminiModels(apiKey) {
       .filter(m => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes("generateContent"))
       .map(m => String(m.name || "").replace(/^models\//, ""));
     const flashModels = models.filter(id =>
-      /^gemini-.*flash/i.test(id) && !/image|tts|audio|live|embedding|robotics|computer-use/i.test(id)
+      /^gemini-.*flash/i.test(id) && !/image|tts|audio|live|embedding|robotics|computer-use|omni/i.test(id)
     );
     const ordered = [];
     for (const pref of preferred) {
@@ -1154,31 +1179,41 @@ async function pickGeminiModels(apiKey) {
 
 async function callGeminiWithFallback(models, apiKey, bodyObj, statusEl, shotLabel) {
   let lastErr = null;
-  const maxTry = Math.min(models.length, 4);
+  const maxTry = Math.min(models.length, 6);
   for (let mIdx = 0; mIdx < maxTry; mIdx++) {
     const modelId = models[mIdx];
-    for (let attempt = 1; attempt <= 2; attempt++) {
-      statusEl.textContent = attempt === 1
-        ? `Analyzing ${shotLabel} with ${modelId}...`
-        : `Model busy — retrying ${shotLabel} with ${modelId}...`;
+    statusEl.textContent = mIdx === 0
+      ? `Analyzing ${shotLabel} with ${modelId}...`
+      : `Switching to ${modelId} for ${shotLabel}...`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 18000);
+    try {
       const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "x-goog-api-key": apiKey
         },
-        body: JSON.stringify(bodyObj)
+        body: JSON.stringify(bodyObj),
+        signal: controller.signal
       });
+      clearTimeout(timer);
       if (resp.ok) return await resp.json();
       const errBody = await resp.json().catch(() => ({}));
       const detail = errBody?.error?.message || `HTTP ${resp.status}`;
       lastErr = new Error(`Gemini API error (${resp.status}): ${detail}`);
-      if (resp.status === 503 || resp.status === 429) {
-        await new Promise(r => setTimeout(r, 1800));
+      if (resp.status === 503 || resp.status === 429 || resp.status === 404) {
+        continue; // immediately try next available model
+      }
+      throw lastErr; // 400/401/403 etc. — stop immediately
+    } catch (err) {
+      clearTimeout(timer);
+      if (err.name === "AbortError") {
+        lastErr = new Error(`${modelId} timed out — trying next model...`);
         continue;
       }
-      if (resp.status === 404) break; // try next model immediately
-      throw lastErr; // 400/401/403 etc. — don't retry
+      if (err === lastErr) throw err;
+      lastErr = err;
     }
   }
   throw lastErr || new Error("All Gemini models are temporarily busy. Please try again in a moment.");
@@ -1196,13 +1231,13 @@ async function analyzeWithGemini(files, apiKey, shotType, heroOverride, troopOve
   const parsedScreens = [];
 
   for (let i = 0; i < files.length; i++) {
-    const b64 = await fileToBase64(files[i]);
+    const { b64, mime } = await fileToBase64(files[i]);
     const prompt = `Extract Whiteout Survival player data from this screenshot as strict JSON:
 {"screenType":"profile|roster|poll_options|poll|troops","pollOption":null_or_number,"pollOptions":{"1":"option 1 text","2":"option 2 text"},"players":[{"playerId":"digits_or_empty","name":"string","rank":"R5|R4|R3|R2|R1|","powerM":number_in_millions,"fc":"FC10|FC9|...","tInf":"T12|T11|T10|None|","tLan":"T12|T11|T10|None|","tMm":"T12|T11|T10|None|"}]}
 CRITICAL RULES:
 1. If this is an "Alliance Vote" poll options screen (showing numbered options like "1 Infantry - T12 Exhalted", "2 Infantry - T11 Helios", "3 Infantry - T10 Regular", "4 Lancer - T12 Exhalted", etc.), set screenType="poll_options", fill "pollOptions" with every visible option number and its exact label, and leave "players": [].
 2. If this is a "Voted Members" screen ("The following member(s) selected option N in this round of voting"), set screenType="poll", set "pollOption": N (the integer), and extract EVERY player card (including their rank badge R5/R4/R3/R2/R1 on the avatar, exact name, power, and furnace level).
-3. If this is an Alliance Members 2-column grid screenshot, extract EVERY player card separately (both left and right columns). Assign the section rank banner above them (e.g. "R4 Da Bosses" -> "R4", "R3 Da Grunts" -> "R3", "R2 Da Fodder" -> "R2", "R1 Da Forgot" -> "R1", "R5" -> "R5") to every player below that banner until the next rank banner.
+3. If this is an Alliance Members 2-column grid screenshot, extract EVERY player card separately (both left and right columns). Assign the section rank banner above them (e.g. "R4 Da Bosses" -> "R4", "R3 Da Grunts" -> "R3", "R2 Da Fodder" -> "R2", "R1 Da Forgot" -> "R1", "R5" -> "R5") to every player below that banner until the next rank banner. If NO rank banner is visible above the top cards, leave rank as "" (empty string) for those top cards — do NOT guess!
 4. If this is a Bear Rally / Battle Report / Rally Joiners screen showing troop tiers (T12/Exalted, T11/Helios, T10/Apex/Regular for Infantry, Lancer, Marksman), set screenType="troops" and extract each player's name and detected tInf/tLan/tMm tiers.
 5. If this is a Chief Profile screen (shows "Gift Showcase", "Chief Gear", "ID:", "Kills", etc.), there is ONLY ONE player on the entire screenshot. NEVER treat "Gift Showcase" or any UI label as a player!
 6. Alliance tags like "[WoW]" are NOT part of the name — extract ONLY what comes AFTER "[WoW]" on the same line (e.g. "[WoW] Cruciatum ϟ" -> "Cruciatum ϟ").
@@ -1219,7 +1254,7 @@ Return ONLY valid JSON.`;
         contents: [{
           parts: [
             { text: prompt },
-            { inline_data: { mime_type: files[i].type || "image/jpeg", data: b64 } }
+            { inline_data: { mime_type: mime, data: b64 } }
           ]
         }],
         generationConfig: {
