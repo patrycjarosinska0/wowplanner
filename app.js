@@ -147,6 +147,7 @@ let activeHeroView = "by-hero";
 let activeHeroChip = "Renee";
 let activeTroopFilter = "ALL";
 let activeSvsSlot = "ALL";
+let activeSvsMonth = currentMonthIso();
 let activeSugFilter = "ALL";
 let suggestions = loadLocalSuggestions();
 let currentModalPlayerId = null;
@@ -374,6 +375,43 @@ function esc(str) {
   }[s]));
 }
 
+function currentMonthIso() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function shiftMonthIso(monthIso, delta) {
+  const [y, m] = String(monthIso || currentMonthIso()).split("-").map(Number);
+  const d = new Date(y, (m || 1) - 1 + delta, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function fmtMonthLabel(monthIso) {
+  const [y, m] = String(monthIso || currentMonthIso()).split("-").map(Number);
+  const d = new Date(y, (m || 1) - 1, 1);
+  return d.toLocaleDateString("en-US", { month: "long", year: "numeric" });
+}
+
+function getSvsForMonth(p, monthIso = currentMonthIso()) {
+  const byM = p && p.svsByMonth && p.svsByMonth[monthIso];
+  if (byM) {
+    const slots = byM.slots || {};
+    const isAvail = byM.status === "Available" || SVS_SLOTS.some(s => slots[s] === "Yes");
+    return { status: isAvail ? "Available" : "Not Available", slots: isAvail ? slots : {} };
+  }
+  if (p && p.svsUpdatedMonth === monthIso) {
+    const slots = p.svsSlots || {};
+    const isAvail = p.svsStatus === "Available" || SVS_SLOTS.some(s => slots[s] === "Yes");
+    return { status: isAvail ? "Available" : "Not Available", slots: isAvail ? slots : {} };
+  }
+  if (p && !p.svsUpdatedMonth && !p.svsByMonth && monthIso === "2026-12") {
+    const slots = p.svsSlots || {};
+    const isAvail = p.svsStatus === "Available" || SVS_SLOTS.some(s => slots[s] === "Yes");
+    return { status: isAvail ? "Available" : "Not Available", slots: isAvail ? slots : {} };
+  }
+  return { status: "Not Available", slots: {} };
+}
+
 function activeMembers() {
   return players.filter(p => p.rank !== "Sheet");
 }
@@ -542,7 +580,7 @@ function renderOverview() {
   const totalPower = active.reduce((s, p) => s + (Number(p.power) || 0), 0);
   const fc10 = active.filter(p => p.fc === "FC10").length;
   const t12 = players.filter(p => p.tInf === "T12" || p.tLan === "T12" || p.tMm === "T12").length;
-  const svsAvail = players.filter(p => p.svsStatus === "Available" || SVS_SLOTS.some(s => (p.svsSlots || {})[s] === "Yes")).length;
+  const svsAvail = players.filter(p => getSvsForMonth(p).status === "Available").length;
   const avgPower = active.length ? totalPower / active.length : 0;
 
   document.getElementById("overviewKpis").innerHTML = `
@@ -566,7 +604,7 @@ function renderOverview() {
         </div>
         <div class="rank-card-stats">
           <div><strong>${list.length}</strong> ${list.length === 1 ? "member" : "members"} &middot; <strong>${fmtPower(pwr)}</strong></div>
-          <div>${rFc10} FC10 &middot; ${list.filter(p => p.svsStatus === "Available").length} SVS Ready</div>
+          <div>${rFc10} FC10 &middot; ${list.filter(p => getSvsForMonth(p).status === "Available").length} SVS Ready</div>
         </div>
       </div>
     `;
@@ -647,7 +685,7 @@ function renderRanks() {
                   <span>⚡ ${fmtPower(p.power)}</span>
                   ${pollCnt > 0 ? `<span class="tag tag-yes">⚔️ ${pollCnt}/7</span>` : ""}
                   ${hasT12 ? `<span class="tag tag-t12">T12</span>` : ""}
-                  ${p.svsStatus === "Available" ? `<span class="tag tag-yes">SVS ✓</span>` : ""}
+                  ${getSvsForMonth(p).status === "Available" ? `<span class="tag tag-yes">SVS ✓</span>` : ""}
                 </div>
               </div>
             `;
@@ -706,7 +744,7 @@ function renderRoster() {
     if (tr === "T12" && !(p.tInf === "T12" || p.tLan === "T12" || p.tMm === "T12")) return false;
     if (tr === "T11" && !["T11", "T12"].some(t => p.tInf === t || p.tLan === t || p.tMm === t)) return false;
     if (hr && !hasHeroVal((p.heroes || {})[hr])) return false;
-    if (sv && p.svsStatus !== sv) return false;
+    if (sv && getSvsForMonth(p).status !== sv) return false;
     return true;
   });
 
@@ -726,11 +764,10 @@ function renderRoster() {
     const owned = ALL_HEROES.filter(h => hasHeroVal((p.heroes || {})[h]));
     const shownHeroes = owned.slice(0, 6);
     const extraCnt = owned.length - shownHeroes.length;
-    const svsTag = p.svsStatus === "Available"
+    const curSvs = getSvsForMonth(p);
+    const svsTag = curSvs.status === "Available"
       ? `<span class="tag tag-yes">Available</span>`
-      : p.svsStatus === "Not Available"
-      ? `<span class="tag tag-no">Unavailable</span>`
-      : `<span class="muted">—</span>`;
+      : `<span class="tag tag-no">Not Available</span>`;
     return `
       <tr data-open-player="${p.id}">
         <td class="muted col-idx" data-label="#">${idx + 1}</td>
@@ -988,19 +1025,25 @@ document.getElementById("troopSearch").addEventListener("input", renderTroops);
 
 /* ---------- TAB 6: SVS SCHEDULE ---------- */
 function renderSvs() {
-  const allAvail = players.filter(p => p.svsStatus === "Available" || SVS_SLOTS.some(s => (p.svsSlots || {})[s] === "Yes"));
+  const picker = document.getElementById("svsMonthPicker");
+  if (picker && picker.value !== activeSvsMonth) picker.value = activeSvsMonth;
+  const monthLabel = fmtMonthLabel(activeSvsMonth);
+
+  const allAvail = players.filter(p => getSvsForMonth(p, activeSvsMonth).status === "Available");
+  const allUnavail = players.filter(p => getSvsForMonth(p, activeSvsMonth).status !== "Available");
   const allPwr = allAvail.reduce((s, p) => s + (Number(p.power) || 0), 0);
+  const unavailPwr = allUnavail.reduce((s, p) => s + (Number(p.power) || 0), 0);
 
   let cardsHtml = `
     <div class="svs-card ${activeSvsSlot === "ALL" ? "active" : ""}" data-svs-slot="ALL">
-      <div class="svs-hour">All SVS Available</div>
+      <div class="svs-hour">✅ Available (${esc(monthLabel)})</div>
       <div class="svs-count">${allAvail.length}</div>
       <div class="muted">${fmtPower(allPwr)} total power</div>
     </div>
   `;
 
   cardsHtml += SVS_SLOTS.map(slot => {
-    const list = players.filter(p => (p.svsSlots || {})[slot] === "Yes");
+    const list = players.filter(p => getSvsForMonth(p, activeSvsMonth).slots[slot] === "Yes");
     const pwr = list.reduce((s, p) => s + (Number(p.power) || 0), 0);
     return `
       <div class="svs-card ${activeSvsSlot === slot ? "active" : ""}" data-svs-slot="${slot}">
@@ -1011,21 +1054,34 @@ function renderSvs() {
     `;
   }).join("");
 
+  cardsHtml += `
+    <div class="svs-card ${activeSvsSlot === "UNAVAILABLE" ? "active" : ""}" data-svs-slot="UNAVAILABLE">
+      <div class="svs-hour">❌ Not Available</div>
+      <div class="svs-count">${allUnavail.length}</div>
+      <div class="muted">${fmtPower(unavailPwr)} · default if unset</div>
+    </div>
+  `;
+
   document.getElementById("svsSlotCards").innerHTML = cardsHtml;
 
   const list = (activeSvsSlot === "ALL"
     ? allAvail
-    : players.filter(p => (p.svsSlots || {})[activeSvsSlot] === "Yes")
+    : activeSvsSlot === "UNAVAILABLE"
+    ? allUnavail
+    : players.filter(p => getSvsForMonth(p, activeSvsMonth).slots[activeSvsSlot] === "Yes")
   ).sort((a, b) => (b.power || 0) - (a.power || 0));
 
   const pwr = list.reduce((s, p) => s + (Number(p.power) || 0), 0);
   document.getElementById("svsSelectedTitle").textContent = activeSvsSlot === "ALL"
-    ? "Available Players — All SVS Slots"
-    : `Available Players — ${activeSvsSlot} UTC`;
+    ? `Available Players — ${monthLabel}`
+    : activeSvsSlot === "UNAVAILABLE"
+    ? `Not Available — ${monthLabel}`
+    : `Available Players — ${activeSvsSlot} UTC (${monthLabel})`;
   document.getElementById("svsSelectedMeta").textContent = `${list.length} players · ${fmtPower(pwr)} combined power`;
 
   document.getElementById("svsTbody").innerHTML = list.map(p => {
-    const topH = POLL_HEROES.filter(h => (p.heroes || {})[h] === "Yes").slice(0, 4).join(", ");
+    const svs = getSvsForMonth(p, activeSvsMonth);
+    const topH = POLL_HEROES.filter(h => hasHeroVal((p.heroes || {})[h])).slice(0, 4).join(", ");
     return `
       <tr data-open-player="${p.id}">
         <td data-label="Rank"><span class="rank-badge rank-${esc(p.rank)}">${esc(p.rank)}</span></td>
@@ -1033,7 +1089,7 @@ function renderSvs() {
         <td data-label="Power">${fmtPower(p.power)}</td>
         <td data-label="Furnace">${p.fc ? `<span class="fc-badge fc-${esc(p.fc)}">${esc(p.fc)}</span>` : "—"}</td>
         <td data-label="Troops">${troopBadges(p)}</td>
-        ${SVS_SLOTS.map(s => (p.svsSlots || {})[s] === "Yes" ? `<td class="c chk-yes" data-label="${s} UTC">✓</td>` : `<td class="c chk-no" data-label="${s} UTC">–</td>`).join("")}
+        ${SVS_SLOTS.map(s => svs.slots[s] === "Yes" ? `<td class="c chk-yes" data-label="${s} UTC">✓</td>` : `<td class="c chk-no" data-label="${s} UTC">–</td>`).join("")}
         <td class="muted" data-label="Top Heroes">${esc(topH || "—")}</td>
         <td class="muted" data-label="Notes">${esc(p.notes || "—")}</td>
       </tr>
@@ -1045,6 +1101,18 @@ document.getElementById("svsSlotCards").addEventListener("click", e => {
   const card = e.target.closest(".svs-card");
   if (!card) return;
   activeSvsSlot = card.dataset.svsSlot;
+  renderSvs();
+});
+document.getElementById("svsMonthPicker").addEventListener("change", e => {
+  activeSvsMonth = e.target.value || currentMonthIso();
+  renderSvs();
+});
+document.getElementById("svsPrevMonth").addEventListener("click", () => {
+  activeSvsMonth = shiftMonthIso(activeSvsMonth, -1);
+  renderSvs();
+});
+document.getElementById("svsNextMonth").addEventListener("click", () => {
+  activeSvsMonth = shiftMonthIso(activeSvsMonth, 1);
   renderSvs();
 });
 
@@ -2182,7 +2250,10 @@ function loadPlayerIntoEditor(playerId) {
   document.getElementById("edRank").value = p ? p.rank : "R3";
   document.getElementById("edPower").value = p && p.power ? fmtPowerInput(p.power) : "";
   document.getElementById("edFc").value = p ? (p.fc || "") : "";
-  document.getElementById("edSvsStatus").value = p ? (p.svsStatus || "") : "";
+  const edMonth = activeSvsMonth || currentMonthIso();
+  const edSvs = p ? getSvsForMonth(p, edMonth) : { status: "Not Available", slots: {} };
+  document.getElementById("edSvsMonth").value = edMonth;
+  document.getElementById("edSvsStatus").value = edSvs.status;
   document.getElementById("edTInf").value = p ? (p.tInf || "") : "";
   document.getElementById("edTLan").value = p ? (p.tLan || "") : "";
   document.getElementById("edTMm").value = p ? (p.tMm || "") : "";
@@ -2192,13 +2263,25 @@ function loadPlayerIntoEditor(playerId) {
   document.getElementById("edNotes").value = p ? (p.notes || "") : "";
 
   document.querySelectorAll('input[name="edHero"]').forEach(cb => {
-    cb.checked = !!(p && p.heroes && p.heroes[cb.value] === "Yes");
+    cb.checked = !!(p && p.heroes && hasHeroVal(p.heroes[cb.value]));
   });
   document.querySelectorAll('input[name="edSlot"]').forEach(cb => {
-    cb.checked = !!(p && p.svsSlots && p.svsSlots[cb.value] === "Yes");
+    cb.checked = edSvs.slots[cb.value] === "Yes";
   });
   toggleEdSvsWrap();
 }
+
+document.getElementById("edSvsMonth").addEventListener("change", () => {
+  const idVal = document.getElementById("edId").value;
+  const p = idVal ? players.find(x => x.id === Number(idVal)) : null;
+  const m = document.getElementById("edSvsMonth").value || currentMonthIso();
+  const svs = p ? getSvsForMonth(p, m) : { status: "Not Available", slots: {} };
+  document.getElementById("edSvsStatus").value = svs.status;
+  document.querySelectorAll('input[name="edSlot"]').forEach(cb => {
+    cb.checked = svs.slots[cb.value] === "Yes";
+  });
+  toggleEdSvsWrap();
+});
 
 function toggleEdSvsWrap() {
   const isAvail = document.getElementById("edSvsStatus").value === "Available";
@@ -2277,10 +2360,16 @@ document.getElementById("playerForm").addEventListener("submit", e => {
     document.querySelectorAll('input[name="edHero"]').forEach(cb => {
       heroesObj[cb.value] = cb.checked ? "Yes" : "No";
     });
+    const svsStatus = document.getElementById("edSvsStatus").value || "Not Available";
+    const svsMonth = document.getElementById("edSvsMonth").value || currentMonthIso();
     const slotsObj = {};
     document.querySelectorAll('input[name="edSlot"]').forEach(cb => {
-      slotsObj[cb.value] = cb.checked ? "Yes" : "No";
+      slotsObj[cb.value] = (svsStatus === "Available" && cb.checked) ? "Yes" : "No";
     });
+
+    const existingRec = idVal ? players.find(p => p.id === Number(idVal)) : null;
+    const svsByMonth = { ...(existingRec?.svsByMonth || {}) };
+    svsByMonth[svsMonth] = { status: svsStatus, slots: slotsObj };
 
     const record = {
       id: idVal ? Number(idVal) : (Math.max(0, ...players.map(p => p.id)) + 1),
@@ -2290,7 +2379,9 @@ document.getElementById("playerForm").addEventListener("submit", e => {
       rankTitle: RANK_META[rank]?.label || rank,
       power: parsePowerInput(document.getElementById("edPower").value),
       fc: document.getElementById("edFc").value,
-      svsStatus: document.getElementById("edSvsStatus").value,
+      svsStatus,
+      svsUpdatedMonth: svsMonth,
+      svsByMonth,
       tInf: document.getElementById("edTInf").value,
       tLan: document.getElementById("edTLan").value,
       tMm: document.getElementById("edTMm").value,
@@ -2353,13 +2444,14 @@ function openPlayerModal(id) {
   ].filter(Boolean).join(" · ");
 
   const maxed = ALL_HEROES.filter(h => hasHeroVal((p.heroes || {})[h]));
-  const svsHours = SVS_SLOTS.filter(s => (p.svsSlots || {})[s] === "Yes");
+  const modalSvs = getSvsForMonth(p, activeSvsMonth || currentMonthIso());
+  const svsHours = SVS_SLOTS.filter(s => modalSvs.slots[s] === "Yes");
 
   document.getElementById("modalBody").innerHTML = `
     <div class="detail-grid">
       <div class="detail-box"><div class="k">Power</div><div class="v">${fmtPower(p.power)}</div></div>
       <div class="detail-box"><div class="k">Furnace</div><div class="v">${esc(p.fc || "—")}</div></div>
-      <div class="detail-box"><div class="k">SVS Status</div><div class="v">${esc(p.svsStatus || "Unknown")}</div></div>
+      <div class="detail-box"><div class="k">SVS (${esc(fmtMonthLabel(activeSvsMonth || currentMonthIso()))})</div><div class="v">${esc(modalSvs.status)}</div></div>
       <div class="detail-box"><div class="k">Infantry</div><div class="v">${esc(p.tInf || "—")} <span class="muted">${esc(p.infCamp || "")}</span></div></div>
       <div class="detail-box"><div class="k">Lancer</div><div class="v">${esc(p.tLan || "—")} <span class="muted">${esc(p.lanCamp || "")}</span></div></div>
       <div class="detail-box"><div class="k">Marksman</div><div class="v">${esc(p.tMm || "—")} <span class="muted">${esc(p.mmCamp || "")}</span></div></div>
@@ -2695,11 +2787,6 @@ document.getElementById("selfPassForm").addEventListener("submit", async e => {
   openSelfEditStep(selfTargetPlayer);
 });
 
-function currentMonthIso() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-}
-
 function toggleSeSvsWrap() {
   const isAvail = document.getElementById("seSvsStatus").value === "Available";
   document.getElementById("seSvsWrap").classList.toggle("hidden", !isAvail);
@@ -2712,6 +2799,17 @@ document.getElementById("seSvsStatus").addEventListener("change", () => {
   }
 });
 
+document.getElementById("seSvsMonth").addEventListener("change", () => {
+  if (!selfTargetPlayer) return;
+  const m = document.getElementById("seSvsMonth").value || currentMonthIso();
+  const svs = getSvsForMonth(selfTargetPlayer, m);
+  document.getElementById("seSvsStatus").value = svs.status;
+  document.querySelectorAll('input[name="seSlot"]').forEach(cb => {
+    cb.checked = svs.slots[cb.value] === "Yes";
+  });
+  toggleSeSvsWrap();
+});
+
 function openSelfEditStep(p) {
   document.getElementById("seSaveMsg").textContent = "";
   document.getElementById("selfEditBanner").innerHTML = `
@@ -2722,12 +2820,14 @@ function openSelfEditStep(p) {
     <span class="muted">🔒 ID: ${esc(p.playerId)} &middot; Personal Edit Mode</span>
   `;
 
+  const selMonth = currentMonthIso();
+  const curSvs = getSvsForMonth(p, selMonth);
   document.getElementById("seName").value = p.name || "";
   document.getElementById("sePlayerIdLocked").value = p.playerId ? `🔒 ${p.playerId}` : "Not set";
   document.getElementById("sePower").value = p.power ? fmtPowerInput(p.power) : "";
   document.getElementById("seFc").value = p.fc || "";
-  document.getElementById("seSvsStatus").value = p.svsStatus || "";
-  document.getElementById("seSvsMonth").value = p.svsUpdatedMonth || currentMonthIso();
+  document.getElementById("seSvsMonth").value = selMonth;
+  document.getElementById("seSvsStatus").value = curSvs.status;
   document.getElementById("seTInf").value = p.tInf || "";
   document.getElementById("seTLan").value = p.tLan || "";
   document.getElementById("seTMm").value = p.tMm || "";
@@ -2737,11 +2837,11 @@ function openSelfEditStep(p) {
   document.getElementById("seNotes").value = p.notes || "";
 
   document.getElementById("seHeroesGrid").innerHTML = ALL_HEROES.map(h =>
-    `<label class="check-pill"><input type="checkbox" name="seHero" value="${esc(h)}" ${(p.heroes || {})[h] === "Yes" ? "checked" : ""} /> ${esc(h)}</label>`
+    `<label class="check-pill"><input type="checkbox" name="seHero" value="${esc(h)}" ${hasHeroVal((p.heroes || {})[h]) ? "checked" : ""} /> ${esc(h)}</label>`
   ).join("");
 
   document.getElementById("seSvsGrid").innerHTML = SVS_SLOTS.map(s =>
-    `<label class="check-pill"><input type="checkbox" name="seSlot" value="${s}" ${(p.svsSlots || {})[s] === "Yes" ? "checked" : ""} /> ${s} UTC</label>`
+    `<label class="check-pill"><input type="checkbox" name="seSlot" value="${s}" ${curSvs.slots[s] === "Yes" ? "checked" : ""} /> ${s} UTC</label>`
   ).join("");
 
   toggleSeSvsWrap();
@@ -2760,16 +2860,18 @@ document.getElementById("selfEditForm").addEventListener("submit", async e => {
     return;
   }
 
-  const svsStatus = document.getElementById("seSvsStatus").value;
+  const svsStatus = document.getElementById("seSvsStatus").value || "Not Available";
   const svsUpdatedMonth = document.getElementById("seSvsMonth").value || currentMonthIso();
   const heroesObj = { ...(p.heroes || {}) };
   document.querySelectorAll('input[name="seHero"]').forEach(cb => {
-    heroesObj[cb.value] = cb.checked ? "Yes" : "No";
+    heroesObj[cb.value] = cb.checked ? (hasHeroVal(heroesObj[cb.value]) ? heroesObj[cb.value] : "Yes") : "No";
   });
   const slotsObj = {};
   document.querySelectorAll('input[name="seSlot"]').forEach(cb => {
     slotsObj[cb.value] = (svsStatus === "Available" && cb.checked) ? "Yes" : "No";
   });
+  const svsByMonth = { ...(p.svsByMonth || {}) };
+  svsByMonth[svsUpdatedMonth] = { status: svsStatus, slots: slotsObj };
 
   const updates = {
     name: newName,
@@ -2777,6 +2879,7 @@ document.getElementById("selfEditForm").addEventListener("submit", async e => {
     fc: document.getElementById("seFc").value,
     svsStatus,
     svsUpdatedMonth,
+    svsByMonth,
     tInf: document.getElementById("seTInf").value,
     tLan: document.getElementById("seTLan").value,
     tMm: document.getElementById("seTMm").value,

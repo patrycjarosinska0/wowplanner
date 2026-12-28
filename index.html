@@ -218,6 +218,14 @@
 
     <!-- TAB 6: SVS SCHEDULE -->
     <section class="tab-panel" id="tab-svs">
+      <div class="toolbar" style="justify-content:space-between;align-items:center;">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-ghost btn-xs" id="svsPrevMonth">‹ Prev</button>
+          <input type="month" class="input" id="svsMonthPicker" style="width:auto;min-width:155px;" />
+          <button type="button" class="btn btn-ghost btn-xs" id="svsNextMonth">Next ›</button>
+        </div>
+        <span class="muted">SVS availability resets every month — players without data for the selected month are automatically marked <strong>Not Available</strong>.</span>
+      </div>
       <div class="svs-slot-grid" id="svsSlotCards"></div>
       <div class="panel">
         <div class="panel-head">
@@ -487,10 +495,12 @@
             </label>
             <label>SVS Availability
               <select class="select" id="edSvsStatus">
-                <option value="">Unknown</option>
-                <option value="Available">Available</option>
-                <option value="Not Available">Not Available</option>
+                <option value="Not Available">❌ Not Available (default)</option>
+                <option value="Available">✅ Available</option>
               </select>
+            </label>
+            <label>SVS Month
+              <input type="month" class="input" id="edSvsMonth" />
             </label>
             <label>Infantry Tier
               <select class="select" id="edTInf">
@@ -652,9 +662,8 @@
           </label>
           <label>Monthly SVS Availability
             <select class="select" id="seSvsStatus">
-              <option value="">Not set</option>
+              <option value="Not Available">❌ Not Available (default)</option>
               <option value="Available">✅ Available</option>
-              <option value="Not Available">❌ Not Available</option>
             </select>
           </label>
           <label>SVS Month

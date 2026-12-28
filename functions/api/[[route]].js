@@ -403,7 +403,7 @@ export async function onRequest(context) {
 
       // Players CAN update their own nickname, NEVER their Player ID, internal id, or alliance rank
       const allowed = [
-        "name", "power", "fc", "svsStatus", "svsUpdatedMonth",
+        "name", "power", "fc", "svsStatus", "svsUpdatedMonth", "svsByMonth",
         "tInf", "tLan", "tMm", "infCamp", "lanCamp", "mmCamp",
         "heroes", "svsSlots", "notes"
       ];
