@@ -1430,8 +1430,13 @@ async function analyzeWithGemini(files, apiKey, shotType, heroOverride, troopOve
   for (let i = 0; i < files.length; i++) {
     const { b64, mime } = await fileToBase64(files[i]);
     const heroLegendStr = HERO_LEGEND.map(g => `${g.gen}: Infantry=${g.inf} | Lancer=${g.lan} | Marksman=${g.mm}`).join("\n");
+    const modeHint = shotType === "heroes_stars"
+      ? "\nUSER SELECTED MODE: HERO PORTRAITS & STARS. Focus heavily on identifying EVERY visible [WoW] player's hero portraits (using face + top-left Shield/Spear/Bow class icon + bottom-right S1-S13 season badge) and counting ONLY the glowing cyan-blue stars (1-5) at the bottom of each portrait. Also capture any visible troop tiers and FC badges.\n"
+      : shotType === "battle_report"
+      ? "\nUSER SELECTED MODE: BATTLE REPORT. Set screenType=\"battle_report\". Match ONLY exact case-sensitive \"[WoW]\" (NEVER \"[wOw]\"), identify wowSide (\"left\" or \"right\") and wowName, and extract ONLY that side's heroes + stars, troop tiers, and FC badge.\n"
+      : "";
     const prompt = `Extract Whiteout Survival player data from this screenshot as strict JSON:
-{"screenType":"profile|roster|poll_options|poll|troops|battle_report","pollOption":null_or_number,"pollOptions":{"1":"option 1 text"},"battleReport":{"wowSide":"left|right|","wowName":"","left":{"tInf":"T12|T11|T10|Other|","tLan":"T12|T11|T10|Other|","tMm":"T12|T11|T10|Other|","fc":"FC10|FC9|...","heroes":[{"name":"HeroName","stars":5}]},"right":{"tInf":"T12|T11|T10|Other|","tLan":"T12|T11|T10|Other|","tMm":"T12|T11|T10|Other|","fc":"FC10|FC9|...","heroes":[{"name":"HeroName","stars":5}]}},"players":[{"playerId":"digits_or_empty","name":"string","rank":"R5|R4|R3|R2|R1|","powerM":number_in_millions,"fc":"FC10|FC9|...","tInf":"T12|T11|T10|Other|None|","tLan":"T12|T11|T10|Other|None|","tMm":"T12|T11|T10|Other|None|","heroes":[{"name":"HeroName","stars":5}]}]}
+{"screenType":"profile|roster|poll_options|poll|troops|battle_report","pollOption":null_or_number,"pollOptions":{"1":"option 1 text"},"battleReport":{"wowSide":"left|right|","wowName":"","left":{"tInf":"T12|T11|T10|Other|","tLan":"T12|T11|T10|Other|","tMm":"T12|T11|T10|Other|","fc":"FC10|FC9|...","heroes":[{"name":"HeroName","stars":5}]},"right":{"tInf":"T12|T11|T10|Other|","tLan":"T12|T11|T10|Other|","tMm":"T12|T11|T10|Other|","fc":"FC10|FC9|...","heroes":[{"name":"HeroName","stars":5}]}},"players":[{"playerId":"digits_or_empty","name":"string","rank":"R5|R4|R3|R2|R1|","powerM":number_in_millions,"fc":"FC10|FC9|...","tInf":"T12|T11|T10|Other|None|","tLan":"T12|T11|T10|Other|None|","tMm":"T12|T11|T10|Other|None|","heroes":[{"name":"HeroName","stars":5}]}]}${modeHint}
 HERO PORTRAIT LEGEND (use BOTH face + top-left class icon [Shield=Infantry, Spear/Lance=Lancer, Bow=Marksman] + bottom-right Season badge S2..S13 to identify EVERY hero portrait with 100% accuracy):
 ${heroLegendStr}
 STAR LEVEL RULE: At the bottom of each hero portrait there are 5 snowflake/star slots. Count ONLY the glowing/lit cyan-blue stars (1 to 5). Unlit/dark/orange stars do NOT count (e.g. 4 lit blue stars + 1 dark/orange star = 4, 5 lit blue stars = 5).
@@ -1907,6 +1912,11 @@ document.getElementById("btnAnalyzeShots").addEventListener("click", async () =>
         localStorage.setItem(GEMINI_KEY_STORAGE, key);
         raw = await analyzeWithGemini(uploadedFiles, key, shotType, heroOverride, troopOverride);
       } else {
+        if (shotType === "heroes_stars" || shotType === "battle_report") {
+          status.textContent = "Hero Portrait & Battle Report recognition requires Gemini Vision AI. Switch Analysis Engine above to Gemini Vision AI.";
+          btn.disabled = false;
+          return;
+        }
         raw = await analyzeWithOCR(uploadedFiles, shotType, heroOverride, troopOverride);
       }
 
