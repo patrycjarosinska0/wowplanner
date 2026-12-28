@@ -15,10 +15,84 @@ const ENGINE_STORAGE_KEY = "wow_alliance_imp_engine_v1";
 const DEFAULT_PIN = "2026";
 
 const POLL_HEROES = ["Renee", "Mia", "Hendrick", "Gatot", "Norah", "Reina", "Patrick"];
+const HERO_LEGEND = [
+  { gen: "S1",  inf: "Natalia / Jeronimo", lan: "Molly",   mm: "Zinman" },
+  { gen: "S2",  inf: "Flint",              lan: "Philly",  mm: "Alonso" },
+  { gen: "S3",  inf: "Logan",              lan: "Mia",     mm: "Greg" },
+  { gen: "S4",  inf: "Ahmose",             lan: "Reina",   mm: "Lynn" },
+  { gen: "S5",  inf: "Hector",             lan: "Norah",   mm: "Gwen" },
+  { gen: "S6",  inf: "Wu Ming",            lan: "Renee",   mm: "Wayne" },
+  { gen: "S7",  inf: "Edith",              lan: "Gordon",  mm: "Bradley" },
+  { gen: "S8",  inf: "Gatot",              lan: "Sonya",   mm: "Hendrick" },
+  { gen: "S9",  inf: "Magnus",             lan: "Fred",    mm: "Shura" },
+  { gen: "S10", inf: "Gregory",            lan: "Freya",   mm: "Blanchette" },
+  { gen: "S11", inf: "Eleonora",           lan: "Lloyd",   mm: "Rufus" },
+  { gen: "S12", inf: "Hervor",             lan: "Karol",   mm: "Ligeia" },
+  { gen: "S13", inf: "Gisela",             lan: "Flora",   mm: "Vulcanus" },
+  { gen: "Epic", inf: "Sergey / Patrick",  lan: "Jessie / Walis Bokan", mm: "Bahiti / Gina / Jasser / Seo-yoon / Ling Xue" }
+];
+const HERO_ALIASES = {
+  hendrik: "Hendrick",
+  nora: "Norah",
+  gato: "Gatot",
+  xura: "Shura",
+  nameless: "Wu Ming",
+  lyon: "Lynn",
+  seoyoon: "Seo-yoon",
+  "seo-yoon": "Seo-yoon"
+};
 const BASE_HEROES = [
   "Renee", "Mia", "Hendrick", "Gatot", "Norah", "Reina", "Patrick",
-  "Jessie/Jasser/Seo", "Blanchette", "Gordon", "Zinman", "Edith", "Ahmose", "Bradley", "Philly"
+  "Jessie/Jasser/Seo", "Blanchette", "Gordon", "Zinman", "Edith", "Ahmose", "Bradley", "Philly",
+  "Natalia", "Jeronimo", "Molly", "Flint", "Alonso", "Logan", "Greg", "Lynn",
+  "Hector", "Gwen", "Wu Ming", "Wayne", "Sonya", "Magnus", "Fred", "Shura",
+  "Gregory", "Freya", "Eleonora", "Lloyd", "Rufus", "Hervor", "Karol", "Ligeia",
+  "Gisela", "Flora", "Vulcanus", "Jessie", "Jasser", "Seo-yoon", "Gina", "Sergey", "Bahiti"
 ];
+
+function canonicalHeroName(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  const low = s.toLowerCase();
+  if (HERO_ALIASES[low]) return HERO_ALIASES[low];
+  const exact = ALL_HEROES.find(h => h.toLowerCase() === low);
+  return exact || s;
+}
+
+function hasHeroVal(v) {
+  return v === "Yes" || /^[1-5]★$/.test(String(v || ""));
+}
+
+function heroStarsNum(v) {
+  const m = String(v || "").match(/^([1-5])★$/);
+  if (m) return parseInt(m[1], 10);
+  return v === "Yes" ? 5 : 0;
+}
+
+function fmtHeroTag(name, val) {
+  if (/^[1-5]★$/.test(String(val || ""))) return `${name} ${val}`;
+  return name;
+}
+
+function parseDetectedHeroesText(txt) {
+  const out = [];
+  for (const part of String(txt || "").split(/[,;]+/)) {
+    const s = part.trim();
+    if (!s) continue;
+    const m = s.match(/^(.+?)\s+([1-5])\s*[★*]?$/);
+    if (m) {
+      out.push({ name: canonicalHeroName(m[1]), stars: parseInt(m[2], 10) });
+    } else {
+      out.push({ name: canonicalHeroName(s), stars: 0 });
+    }
+  }
+  return out;
+}
+
+function fmtDetectedHeroesText(arr) {
+  if (!Array.isArray(arr) || !arr.length) return "";
+  return arr.map(h => h.stars >= 1 && h.stars <= 5 ? `${h.name} ${h.stars}★` : h.name).join(", ");
+}
 let customHeroes = loadLocalCustomHeroes();
 let ALL_HEROES = [...BASE_HEROES];
 
@@ -291,7 +365,7 @@ function fcNum(fc) {
 
 function countMaxHeroes(p, list = ALL_HEROES) {
   const h = p.heroes || {};
-  return list.filter(k => h[k] === "Yes").length;
+  return list.filter(k => hasHeroVal(h[k])).length;
 }
 
 function esc(str) {
@@ -631,7 +705,7 @@ function renderRoster() {
     if (fc && p.fc !== fc) return false;
     if (tr === "T12" && !(p.tInf === "T12" || p.tLan === "T12" || p.tMm === "T12")) return false;
     if (tr === "T11" && !["T11", "T12"].some(t => p.tInf === t || p.tLan === t || p.tMm === t)) return false;
-    if (hr && (p.heroes || {})[hr] !== "Yes") return false;
+    if (hr && !hasHeroVal((p.heroes || {})[hr])) return false;
     if (sv && p.svsStatus !== sv) return false;
     return true;
   });
@@ -649,7 +723,9 @@ function renderRoster() {
   document.getElementById("rosterMeta").textContent = `Showing ${list.length} of ${players.length} players · Combined power: ${fmtPower(pwrSum)}`;
 
   document.getElementById("rosterTbody").innerHTML = list.map((p, idx) => {
-    const voted = POLL_HEROES.filter(h => (p.heroes || {})[h] === "Yes");
+    const owned = ALL_HEROES.filter(h => hasHeroVal((p.heroes || {})[h]));
+    const shownHeroes = owned.slice(0, 6);
+    const extraCnt = owned.length - shownHeroes.length;
     const svsTag = p.svsStatus === "Available"
       ? `<span class="tag tag-yes">Available</span>`
       : p.svsStatus === "Not Available"
@@ -663,7 +739,7 @@ function renderRoster() {
         <td data-label="Power"><strong>${fmtPower(p.power)}</strong></td>
         <td data-label="Furnace">${p.fc ? `<span class="fc-badge fc-${esc(p.fc)}">${esc(p.fc)}</span>` : "—"}</td>
         <td data-label="Troops">${troopBadges(p)}</td>
-        <td data-label="Voted Heroes">${voted.length ? voted.map(h => `<span class="tag tag-yes">${esc(h)}</span>`).join(" ") : '<span class="muted">—</span>'}</td>
+        <td data-label="Heroes">${shownHeroes.length ? shownHeroes.map(h => `<span class="tag tag-yes">${esc(fmtHeroTag(h, (p.heroes || {})[h]))}</span>`).join(" ") + (extraCnt > 0 ? ` <span class="muted">+${extraCnt}</span>` : "") : '<span class="muted">—</span>'}</td>
         <td data-label="SVS">${svsTag}</td>
       </tr>
     `;
@@ -687,10 +763,11 @@ document.getElementById("btnClearRosterFilters").addEventListener("click", () =>
 
 /* ---------- TAB 4: HEROES ---------- */
 function renderHeroChips() {
-  document.getElementById("heroSelectorChips").innerHTML = ALL_HEROES.map(h => {
-    const cnt = players.filter(p => (p.heroes || {})[h] === "Yes").length;
-    return `<button class="pill ${activeHeroChip === h ? "active" : ""}" data-hchip="${esc(h)}">${esc(h)} (${cnt})</button>`;
-  }).join("");
+  document.getElementById("heroSelectorChips").innerHTML = ALL_HEROES
+    .map(h => ({ h, cnt: players.filter(p => hasHeroVal((p.heroes || {})[h])).length }))
+    .filter(x => x.cnt > 0 || POLL_HEROES.includes(x.h) || x.h === activeHeroChip)
+    .map(x => `<button class="pill ${activeHeroChip === x.h ? "active" : ""}" data-hchip="${esc(x.h)}">${esc(x.h)} (${x.cnt})</button>`)
+    .join("");
 }
 
 function renderHeroes() {
@@ -703,29 +780,72 @@ function renderHeroes() {
 
   const container = document.getElementById("heroesContent");
 
-  if (activeHeroView === "by-hero") {
-    document.getElementById("heroSelectorChips").style.display = "flex";
-    const owners = filtered.filter(p => (p.heroes || {})[activeHeroChip] === "Yes");
+  if (activeHeroView === "legend") {
+    document.getElementById("heroSelectorChips").style.display = "none";
     container.innerHTML = `
       <div class="panel">
         <div class="panel-head">
-          <h3>⚔️ ${esc(activeHeroChip)} (MAX Skills) — ${owners.length} players</h3>
-          <span class="muted">Sorted by Power ↓</span>
+          <div>
+            <h3>📖 Whiteout Survival Hero Legend (Gen S1–S13 + Epic)</h3>
+            <div class="muted">Used automatically by Gemini Vision to identify hero portraits by face + class icon (🛡️ Infantry / 🔱 Lancer / 🏹 Marksman) + season badge (S1–S13) and star level (1★–5★).</div>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Season</th>
+                <th>🛡️ Infantry</th>
+                <th>🔱 Lancer</th>
+                <th>🏹 Marksman</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${HERO_LEGEND.map(row => `
+                <tr>
+                  <td><span class="tag tag-t11">${esc(row.gen)}</span></td>
+                  <td><strong>${esc(row.inf)}</strong></td>
+                  <td><strong>${esc(row.lan)}</strong></td>
+                  <td><strong>${esc(row.mm)}</strong></td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  } else if (activeHeroView === "by-hero") {
+    document.getElementById("heroSelectorChips").style.display = "flex";
+    const owners = filtered
+      .filter(p => hasHeroVal((p.heroes || {})[activeHeroChip]))
+      .sort((a, b) => (heroStarsNum((b.heroes || {})[activeHeroChip]) - heroStarsNum((a.heroes || {})[activeHeroChip])) || ((b.power || 0) - (a.power || 0)));
+    container.innerHTML = `
+      <div class="panel">
+        <div class="panel-head">
+          <h3>⚔️ ${esc(activeHeroChip)} — ${owners.length} players</h3>
+          <span class="muted">Sorted by Stars &amp; Power ↓</span>
         </div>
         <div class="player-cards-grid">
-          ${owners.map(p => `
+          ${owners.map(p => {
+            const hv = (p.heroes || {})[activeHeroChip];
+            const starBadge = /^[1-5]★$/.test(String(hv || ""))
+              ? `<span class="tag tag-t12">${esc(hv)}</span>`
+              : `<span class="tag tag-yes">MAX</span>`;
+            return `
             <div class="p-card" data-open-player="${p.id}">
               <div class="p-card-top">
                 <div class="p-name">${esc(p.name)}</div>
                 <span class="rank-badge rank-${esc(p.rank)}">${esc(p.rank)}</span>
               </div>
               <div class="p-meta">
+                ${starBadge}
                 <span>⚡ ${fmtPower(p.power)}</span>
                 ${p.fc ? `<span class="fc-badge fc-${esc(p.fc)}">${esc(p.fc)}</span>` : ""}
                 ${p.svsStatus === "Available" ? `<span class="tag tag-yes">SVS ✓</span>` : ""}
               </div>
             </div>
-          `).join("") || `<div class="muted">No players match this filter.</div>`}
+          `;
+          }).join("") || `<div class="muted">No players match this filter.</div>`}
         </div>
       </div>
     `;
@@ -751,9 +871,11 @@ function renderHeroes() {
                 <td><strong>${esc(p.name)}</strong></td>
                 <td>${fmtPower(p.power)}</td>
                 <td class="c"><strong>${countMaxHeroes(p, POLL_HEROES)}</strong></td>
-                ${POLL_HEROES.map(h => (p.heroes || {})[h] === "Yes"
-                  ? `<td class="c chk-yes">✓</td>`
-                  : `<td class="c chk-no">–</td>`).join("")}
+                ${POLL_HEROES.map(h => {
+                  const hv = (p.heroes || {})[h];
+                  if (/^[1-5]★$/.test(String(hv || ""))) return `<td class="c chk-yes">${esc(hv)}</td>`;
+                  return hv === "Yes" ? `<td class="c chk-yes">✓</td>` : `<td class="c chk-no">–</td>`;
+                }).join("")}
               </tr>
             `).join("")}
           </tbody>
@@ -1307,16 +1429,23 @@ async function analyzeWithGemini(files, apiKey, shotType, heroOverride, troopOve
 
   for (let i = 0; i < files.length; i++) {
     const { b64, mime } = await fileToBase64(files[i]);
+    const heroLegendStr = HERO_LEGEND.map(g => `${g.gen}: Infantry=${g.inf} | Lancer=${g.lan} | Marksman=${g.mm}`).join("\n");
     const prompt = `Extract Whiteout Survival player data from this screenshot as strict JSON:
-{"screenType":"profile|roster|poll_options|poll|troops|battle_report","pollOption":null_or_number,"pollOptions":{"1":"option 1 text"},"battleReport":{"wowSide":"left|right|","wowName":"","left":{"tInf":"T12|T11|T10|Other|","tLan":"T12|T11|T10|Other|","tMm":"T12|T11|T10|Other|","fc":"FC10|FC9|..."},"right":{"tInf":"T12|T11|T10|Other|","tLan":"T12|T11|T10|Other|","tMm":"T12|T11|T10|Other|","fc":"FC10|FC9|..."}},"players":[{"playerId":"digits_or_empty","name":"string","rank":"R5|R4|R3|R2|R1|","powerM":number_in_millions,"fc":"FC10|FC9|...","tInf":"T12|T11|T10|Other|None|","tLan":"T12|T11|T10|Other|None|","tMm":"T12|T11|T10|Other|None|"}]}
+{"screenType":"profile|roster|poll_options|poll|troops|battle_report","pollOption":null_or_number,"pollOptions":{"1":"option 1 text"},"battleReport":{"wowSide":"left|right|","wowName":"","left":{"tInf":"T12|T11|T10|Other|","tLan":"T12|T11|T10|Other|","tMm":"T12|T11|T10|Other|","fc":"FC10|FC9|...","heroes":[{"name":"HeroName","stars":5}]},"right":{"tInf":"T12|T11|T10|Other|","tLan":"T12|T11|T10|Other|","tMm":"T12|T11|T10|Other|","fc":"FC10|FC9|...","heroes":[{"name":"HeroName","stars":5}]}},"players":[{"playerId":"digits_or_empty","name":"string","rank":"R5|R4|R3|R2|R1|","powerM":number_in_millions,"fc":"FC10|FC9|...","tInf":"T12|T11|T10|Other|None|","tLan":"T12|T11|T10|Other|None|","tMm":"T12|T11|T10|Other|None|","heroes":[{"name":"HeroName","stars":5}]}]}
+HERO PORTRAIT LEGEND (use BOTH face + top-left class icon [Shield=Infantry, Spear/Lance=Lancer, Bow=Marksman] + bottom-right Season badge S2..S13 to identify EVERY hero portrait with 100% accuracy):
+${heroLegendStr}
+STAR LEVEL RULE: At the bottom of each hero portrait there are 5 snowflake/star slots. Count ONLY the glowing/lit cyan-blue stars (1 to 5). Unlit/dark/orange stars do NOT count (e.g. 4 lit blue stars + 1 dark/orange star = 4, 5 lit blue stars = 5).
 CRITICAL RULES:
 1. BATTLE REPORT (Mail / Chief Gear Comparison / Hero Comparison / Expert Comparison / Troop Power Comparison / Stat Bonuses):
    - Set screenType="battle_report" and leave "players": [].
    - CASE-SENSITIVE ALLIANCE CHECK: Our alliance tag is EXACTLY "[WoW]" (capital W, lowercase o, capital W). NEVER match "[wOw]", "[WOW]", "[wow]", or any other alliance!
    - If player names/avatars are visible at the top (left vs right), find which side has the EXACT case-sensitive "[WoW]" tag. Set battleReport.wowSide to "left" or "right" and battleReport.wowName to ONLY the name after "[WoW]" (e.g. "[WoW]Revan" -> "Revan"). Completely ignore the enemy player (e.g. "[wOw]Sion").
+   - If "Hero Comparison" portraits are visible (left side vs right side), identify each side's heroes and star counts (1-5) using the HERO PORTRAIT LEGEND above into battleReport.left.heroes and battleReport.right.heroes.
    - If "Troop Power Comparison" troop portraits are visible (left side vs right side), read each side's troop tiers from the portraits ("Lv. 12.0" / XII -> "T12", "Lv. 11.0" / XI -> "T11", "Lv. 10.0" / X -> "T10"; if Lv. 9.0 / IX or lower, or unrecognized, or mixed tiers for the same troop type -> "Other") and their FC badge (e.g. 10 -> "FC10", 9 -> "FC9", 8 -> "FC8") into battleReport.left and battleReport.right.
-2. BEAR RALLY / RALLY TEAM SCREEN (e.g. "Raging Bear", "Rallying", "Team: ...", showing a player like "[WoW]iorda74" with troop icons like "Helios Marksman", "Apex Infantry", "Apex Lancer", "Apex Marksman"):
-   - Set screenType="troops" and extract each "[WoW]" player's name (ONLY exact case-sensitive "[WoW]"), Furnace Level badge on their troop icons (e.g. 9 -> "FC9", 10 -> "FC10"), and troop tiers:
+2. BEAR RALLY / RALLY TEAM SCREEN (e.g. "Raging Bear", "Rallying", "Team: ...", showing players like "[WoW]Cruciatum ϟ", "[WoW]Annalafi", "[WoW]PaCo" with 3 hero portraits next to their name and optionally troop icons below):
+   - Set screenType="troops" and extract EVERY visible "[WoW]" player (ONLY exact case-sensitive "[WoW]").
+   - For EACH player, identify ALL 3 hero portraits next to their name using the HERO PORTRAIT LEGEND (face + Shield/Spear/Bow icon + S2..S13 badge) and count their lit cyan-blue stars (1-5) into "heroes": [{"name":"Hector","stars":5},{"name":"Mia","stars":4},{"name":"Rufus","stars":5}].
+   - If troop icons are expanded under a player, also extract their Furnace Level badge (e.g. 9 -> "FC9", 10 -> "FC10") and troop tiers:
      - XII / Exalted / Exhalted -> "T12"
      - XI / Helios -> "T11"
      - X / Apex / Regular -> "T10"
@@ -1359,7 +1488,19 @@ Return ONLY valid JSON.`;
     parsedScreens.push(parsed);
   }
 
-  // Merge Battle Report screenshots in the batch (top header + scrolled Troop Power Comparison)
+  const normHeroArr = arr => {
+    if (!Array.isArray(arr)) return [];
+    const map = new Map();
+    for (const item of arr) {
+      const name = canonicalHeroName(typeof item === "string" ? item : item?.name);
+      if (!name) continue;
+      const st = Math.max(0, Math.min(5, parseInt(item?.stars, 10) || 0));
+      if (!map.has(name) || st > map.get(name)) map.set(name, st);
+    }
+    return Array.from(map.entries()).map(([name, stars]) => ({ name, stars }));
+  };
+
+  // Merge Battle Report screenshots in the batch (top header + Hero Comparison + scrolled Troop Power Comparison)
   const battleScreens = parsedScreens.filter(p => p.screenType === "battle_report" && p.battleReport);
   if (battleScreens.length) {
     let wowSide = "";
@@ -1371,6 +1512,7 @@ Return ONLY valid JSON.`;
     }
     if (wowSide && wowName) {
       let tInf = "", tLan = "", tMm = "", fc = "";
+      const brHeroes = [];
       for (const bs of battleScreens) {
         const sideData = bs.battleReport?.[wowSide];
         if (!sideData) continue;
@@ -1378,6 +1520,7 @@ Return ONLY valid JSON.`;
         if (sideData.tLan && troopRankVal(sideData.tLan) > troopRankVal(tLan)) tLan = sideData.tLan;
         if (sideData.tMm  && troopRankVal(sideData.tMm)  > troopRankVal(tMm))  tMm  = sideData.tMm;
         if (sideData.fc   && fcNum(sideData.fc) > fcNum(fc)) fc = sideData.fc;
+        if (Array.isArray(sideData.heroes)) brHeroes.push(...sideData.heroes);
       }
       results.push({
         playerId: "",
@@ -1388,7 +1531,8 @@ Return ONLY valid JSON.`;
         tInf: ov.tInf || tInf,
         tLan: ov.tLan || tLan,
         tMm: ov.tMm || tMm,
-        hero: ""
+        hero: "",
+        detectedHeroes: normHeroArr(brHeroes)
       });
     }
   }
@@ -1419,7 +1563,8 @@ Return ONLY valid JSON.`;
         tInf: ov.tInf || mapped.tInf || pl.tInf || "",
         tLan: ov.tLan || mapped.tLan || pl.tLan || "",
         tMm: ov.tMm || mapped.tMm || pl.tMm || "",
-        hero: isHeroPoll ? optHero : ""
+        hero: isHeroPoll ? optHero : "",
+        detectedHeroes: normHeroArr(pl.heroes)
       });
     }
   }
@@ -1729,7 +1874,14 @@ function computeRowDiff(r, match) {
   if (r.tInf && r.tInf !== match.tInf && (r.tInf === "Other" || troopRankVal(r.tInf) > troopRankVal(match.tInf))) diffs.push(`Inf ${r.tInf}`);
   if (r.tLan && r.tLan !== match.tLan && (r.tLan === "Other" || troopRankVal(r.tLan) > troopRankVal(match.tLan))) diffs.push(`Lan ${r.tLan}`);
   if (r.tMm  && r.tMm  !== match.tMm  && (r.tMm  === "Other" || troopRankVal(r.tMm)  > troopRankVal(match.tMm)))  diffs.push(`MM ${r.tMm}`);
-  if (r.hero && (match.heroes || {})[r.hero] !== "Yes") diffs.push(`+${r.hero} MAX`);
+  if (r.hero && !hasHeroVal((match.heroes || {})[r.hero])) diffs.push(`+${r.hero} MAX`);
+  for (const dh of (r.detectedHeroes || [])) {
+    const cur = (match.heroes || {})[dh.name];
+    const nextVal = dh.stars >= 1 && dh.stars <= 5 ? `${dh.stars}★` : "Yes";
+    if (!cur || (cur !== nextVal && (dh.stars > heroStarsNum(cur) || cur === "Yes" && dh.stars >= 1))) {
+      diffs.push(`+${dh.name} ${nextVal}`);
+    }
+  }
   return diffs;
 }
 
@@ -1764,7 +1916,7 @@ document.getElementById("btnAnalyzeShots").addEventListener("click", async () =>
         const cleanName = stripAllianceTag(r.name);
         if (!r.playerId && (!cleanName || NON_PLAYER_LABELS.test(cleanName))) continue;
         const match = findMatchingPlayer(cleanName, r.playerId);
-        const key = `${match ? "id:" + match.id : (r.playerId || cleanName.toLowerCase())}|${r.hero}|${r.tInf}|${r.tLan}|${r.tMm}`;
+        const key = `${match ? "id:" + match.id : (r.playerId || cleanName.toLowerCase())}|${r.hero}|${r.tInf}|${r.tLan}|${r.tMm}|${fmtDetectedHeroesText(r.detectedHeroes)}`;
         if (seen.has(key)) continue;
         seen.add(key);
 
@@ -1781,6 +1933,7 @@ document.getElementById("btnAnalyzeShots").addEventListener("click", async () =>
           tLan: r.tLan || "",
           tMm: r.tMm || "",
           hero: r.hero || "",
+          detectedHeroes: Array.isArray(r.detectedHeroes) ? r.detectedHeroes : [],
           matchedId: match ? match.id : null,
           matchedName: match ? match.name : null
         };
@@ -1857,10 +2010,12 @@ function renderImportPreview() {
         <td>${tierSelect(i, "tLan", r.tLan)}</td>
         <td>${tierSelect(i, "tMm", r.tMm)}</td>
         <td>
-          <select class="mini-select" data-imp-idx="${i}" data-imp-field="hero">
-            <option value="">—</option>
-            ${ALL_HEROES.map(h => `<option value="${esc(h)}" ${r.hero === h ? "selected" : ""}>${esc(h)}</option>`).join("")}
-          </select>
+          ${(r.detectedHeroes && r.detectedHeroes.length)
+            ? `<input type="text" class="mini-input" style="min-width:170px;" data-imp-idx="${i}" data-imp-field="detectedHeroes" value="${esc(fmtDetectedHeroesText(r.detectedHeroes))}" placeholder="e.g. Hector 5★, Mia 4★" />`
+            : `<select class="mini-select" data-imp-idx="${i}" data-imp-field="hero">
+                <option value="">—</option>
+                ${ALL_HEROES.map(h => `<option value="${esc(h)}" ${r.hero === h ? "selected" : ""}>${esc(h)}</option>`).join("")}
+              </select>`}
         </td>
       </tr>
     `;
@@ -1874,6 +2029,7 @@ document.getElementById("impPreviewTbody").addEventListener("input", e => {
   const field = el.dataset.impField;
   if (field === "apply") extractedRows[idx].apply = el.checked;
   else if (field === "power") extractedRows[idx].power = parsePowerInput(el.value);
+  else if (field === "detectedHeroes") extractedRows[idx].detectedHeroes = parseDetectedHeroesText(el.value);
   else extractedRows[idx][field] = el.value;
 
   // If user edits Player ID and it matches an existing player, link to that player & detect name change
@@ -1918,13 +2074,29 @@ document.getElementById("btnApplyImport").addEventListener("click", () => {
         if (r.tMm && (r.tMm === "Other" || troopRankVal(r.tMm) >= troopRankVal(existing.tMm))) existing.tMm = r.tMm;
         if (r.hero) {
           existing.heroes = existing.heroes || {};
-          existing.heroes[r.hero] = "Yes";
+          if (!hasHeroVal(existing.heroes[r.hero])) existing.heroes[r.hero] = "Yes";
+        }
+        if (Array.isArray(r.detectedHeroes) && r.detectedHeroes.length) {
+          existing.heroes = existing.heroes || {};
+          for (const dh of r.detectedHeroes) {
+            const hName = canonicalHeroName(dh.name);
+            if (!hName) continue;
+            const nextVal = dh.stars >= 1 && dh.stars <= 5 ? `${dh.stars}★` : "Yes";
+            const cur = existing.heroes[hName];
+            if (!cur || cur === "No" || cur === "Yes" || dh.stars >= heroStarsNum(cur)) {
+              existing.heroes[hName] = nextVal;
+            }
+          }
         }
         touched.push(existing);
         updatedCount++;
       } else {
         const heroesObj = {};
         if (r.hero) heroesObj[r.hero] = "Yes";
+        for (const dh of (r.detectedHeroes || [])) {
+          const hName = canonicalHeroName(dh.name);
+          if (hName) heroesObj[hName] = dh.stars >= 1 && dh.stars <= 5 ? `${dh.stars}★` : "Yes";
+        }
         const newRec = {
           id: Math.max(0, ...players.map(p => p.id)) + 1,
           name: stripAllianceTag(r.name),
@@ -2170,7 +2342,7 @@ function openPlayerModal(id) {
     p.sheetName && p.sheetName !== p.name ? `Previous/Sheet Name: ${p.sheetName}` : null
   ].filter(Boolean).join(" · ");
 
-  const maxed = ALL_HEROES.filter(h => (p.heroes || {})[h] === "Yes");
+  const maxed = ALL_HEROES.filter(h => hasHeroVal((p.heroes || {})[h]));
   const svsHours = SVS_SLOTS.filter(s => (p.svsSlots || {})[s] === "Yes");
 
   document.getElementById("modalBody").innerHTML = `
@@ -2183,8 +2355,8 @@ function openPlayerModal(id) {
       <div class="detail-box"><div class="k">Marksman</div><div class="v">${esc(p.tMm || "—")} <span class="muted">${esc(p.mmCamp || "")}</span></div></div>
     </div>
     <div>
-      <div class="field-label">MAX Skill Heroes (${maxed.length})</div>
-      <div class="pill-group">${maxed.length ? maxed.map(h => `<span class="tag tag-yes">${esc(h)}</span>`).join("") : '<span class="muted">No MAX heroes recorded</span>'}</div>
+      <div class="field-label">Heroes (${maxed.length})</div>
+      <div class="pill-group">${maxed.length ? maxed.map(h => `<span class="tag tag-yes">${esc(fmtHeroTag(h, (p.heroes || {})[h]))}</span>`).join("") : '<span class="muted">No heroes recorded</span>'}</div>
     </div>
     <div>
       <div class="field-label">SVS UTC Slots</div>
