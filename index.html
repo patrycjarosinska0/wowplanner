@@ -333,76 +333,10 @@
         <div class="panel">
           <div class="panel-head">
             <h3>📸 Screenshot Analyzer &amp; Auto-Updater</h3>
-            <span class="muted">Upload Alliance Members, Rank Lists, or Alliance Hero Poll screenshots</span>
+            <span class="muted">Auto-detects Profiles, Rosters, Hero/Troop/SVS Polls, Bear Rallies &amp; Battle Reports</span>
           </div>
 
           <div class="import-controls">
-            <label>Screenshot Type
-              <select class="select" id="impType">
-                <option value="auto">Auto-Detect (All Screenshot Types)</option>
-                <option value="svs">SVS Availability (Poll / Schedule)</option>
-                <option value="heroes_stars">Hero Portraits &amp; Stars (Bear Rally / Squad)</option>
-                <option value="battle_report">Battle Report (Mail — [WoW] Side Only)</option>
-                <option value="profile">Chief Profile (Single Player / Gift Showcase)</option>
-                <option value="roster">Alliance Members / Ranks</option>
-                <option value="poll">Alliance Poll (Hero Votes)</option>
-                <option value="troops">Troops Level (T10 / T11 / T12 / Poll)</option>
-              </select>
-            </label>
-            <label>If Hero Poll — Assign Hero (optional)
-              <select class="select" id="impHeroOverride">
-                <option value="">Auto from Option 1–7</option>
-                <option value="Renee">Renee</option>
-                <option value="Mia">Mia</option>
-                <option value="Hendrick">Hendrick</option>
-                <option value="Gatot">Gatot</option>
-                <option value="Norah">Norah</option>
-                <option value="Reina">Reina</option>
-                <option value="Patrick">Patrick</option>
-                <option value="Blanchette">Blanchette</option>
-                <option value="Gordon">Gordon</option>
-                <option value="Edith">Edith</option>
-                <option value="Ahmose">Ahmose</option>
-                <option value="Bradley">Bradley</option>
-                <option value="Philly">Philly</option>
-              </select>
-            </label>
-            <label>If Troops Screenshot — Assign Tier (optional)
-              <select class="select" id="impTroopOverride">
-                <option value="">Auto-detect from screenshot</option>
-                <option value="ALL_T12">All T12 (Inf + Lan + MM)</option>
-                <option value="ALL_T11">All T11 (Inf + Lan + MM)</option>
-                <option value="ALL_T10">All T10 (Inf + Lan + MM)</option>
-                <option value="INF_T12">Infantry T12</option>
-                <option value="INF_T11">Infantry T11</option>
-                <option value="INF_T10">Infantry T10</option>
-                <option value="LAN_T12">Lancer T12</option>
-                <option value="LAN_T11">Lancer T11</option>
-                <option value="LAN_T10">Lancer T10</option>
-                <option value="MM_T12">Marksman T12</option>
-                <option value="MM_T11">Marksman T11</option>
-                <option value="MM_T10">Marksman T10</option>
-                <option value="INF_OTHER">Infantry Other</option>
-                <option value="LAN_OTHER">Lancer Other</option>
-                <option value="MM_OTHER">Marksman Other</option>
-              </select>
-            </label>
-            <label>If SVS Poll — Assign Availability (optional)
-              <select class="select" id="impSvsOverride">
-                <option value="">Auto-detect from poll options / note</option>
-                <option value="AVAIL_12-13">✅ Available · 12–13 UTC</option>
-                <option value="AVAIL_13-14">✅ Available · 13–14 UTC</option>
-                <option value="AVAIL_14-15">✅ Available · 14–15 UTC</option>
-                <option value="AVAIL_15-16">✅ Available · 15–16 UTC</option>
-                <option value="AVAIL_16-17">✅ Available · 16–17 UTC</option>
-                <option value="AVAIL_ALL">✅ Available (general)</option>
-                <option value="UNSURE">🤔 Not Sure</option>
-                <option value="UNAVAIL">❌ Not Available</option>
-              </select>
-            </label>
-            <label>SVS Target Month
-              <input type="month" class="input" id="impSvsMonth" />
-            </label>
             <label>Analysis Engine
               <select class="select" id="impEngine">
                 <option value="ocr">Built-in Browser OCR (Free, No Key)</option>
@@ -410,7 +344,10 @@
               </select>
             </label>
             <label id="geminiKeyWrap" class="hidden">Gemini API Key (saved locally)
-              <input type="password" class="input" id="impGeminiKey" placeholder="AIza..." />
+              <input type="password" class="input" id="impGeminiKey" placeholder="AQ... or AIza..." />
+            </label>
+            <label>SVS Target Month (for SVS screenshots)
+              <input type="month" class="input" id="impSvsMonth" />
             </label>
           </div>
 
@@ -770,6 +707,6 @@
   </div>
 
   <script src="data.js"></script>
-  <script src="app.js?v=20261229c"></script>
+  <script src="app.js?v=20261229d"></script>
 </body>
 </html>

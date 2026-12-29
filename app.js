@@ -2052,9 +2052,9 @@ function computeRowDiff(r, match) {
 document.getElementById("btnAnalyzeShots").addEventListener("click", async () => {
   requirePin(async () => {
     const engine = document.getElementById("impEngine").value;
-    const shotType = document.getElementById("impType").value;
-    const heroOverride = document.getElementById("impHeroOverride").value;
-    const troopOverride = document.getElementById("impTroopOverride").value;
+    const shotType = document.getElementById("impType")?.value || "auto";
+    const heroOverride = document.getElementById("impHeroOverride")?.value || "";
+    const troopOverride = document.getElementById("impTroopOverride")?.value || "";
     const svsOverride = document.getElementById("impSvsOverride")?.value || "";
     const status = document.getElementById("impStatus");
     const btn = document.getElementById("btnAnalyzeShots");
