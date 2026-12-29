@@ -1704,17 +1704,18 @@ Return ONLY valid JSON.`;
       if (isOtherAllianceTag(pl.name)) continue;
       const cleanName = stripAllianceTag(pl.name || "");
       if (!cleanName || NON_PLAYER_LABELS.test(cleanName)) continue;
-      const effSvsStatus = svsOv.svsStatus || mapped.svsStatus || pl.svsStatus || (shotType === "svs" ? "Available" : "");
+      const effSvsStatus = svsOv.svsStatus || mapped.svsStatus || (svsOv.svsSlot || mapped.svsSlot ? "Available" : "") || pl.svsStatus || (shotType === "svs" ? "Available" : "");
       const effSvsSlot   = svsOv.svsSlot   || mapped.svsSlot   || pl.svsSlot   || "";
+      const cleanTier = (v) => (v && v !== "None") ? v : (parsed.screenType === "troops" && v === "None" ? "None" : "");
       results.push({
         playerId: String(pl.playerId || "").replace(/\D/g, ""),
         name: cleanName,
         rank: pl.rank || "",
         power: Number(pl.powerM) || 0,
         fc: pl.fc || "",
-        tInf: ov.tInf || mapped.tInf || pl.tInf || "",
-        tLan: ov.tLan || mapped.tLan || pl.tLan || "",
-        tMm: ov.tMm || mapped.tMm || pl.tMm || "",
+        tInf: ov.tInf || mapped.tInf || cleanTier(pl.tInf),
+        tLan: ov.tLan || mapped.tLan || cleanTier(pl.tLan),
+        tMm: ov.tMm || mapped.tMm || cleanTier(pl.tMm),
         svsStatus: effSvsStatus,
         svsSlot: effSvsSlot,
         hero: isHeroPoll ? optHero : "",
