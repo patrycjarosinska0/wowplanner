@@ -2029,11 +2029,13 @@ function computeRowDiff(r, match) {
   if (r.tInf && r.tInf !== match.tInf && (r.tInf === "Other" || troopRankVal(r.tInf) > troopRankVal(match.tInf))) diffs.push(`Inf ${r.tInf}`);
   if (r.tLan && r.tLan !== match.tLan && (r.tLan === "Other" || troopRankVal(r.tLan) > troopRankVal(match.tLan))) diffs.push(`Lan ${r.tLan}`);
   if (r.tMm  && r.tMm  !== match.tMm  && (r.tMm  === "Other" || troopRankVal(r.tMm)  > troopRankVal(match.tMm)))  diffs.push(`MM ${r.tMm}`);
-  if (r.svsStatus || r.svsSlot) {
+  const rowSlots = Array.isArray(r.svsSlots) && r.svsSlots.length ? r.svsSlots : (r.svsSlot ? [r.svsSlot] : []);
+  if (r.svsStatus || rowSlots.length) {
     const targetM = (document.getElementById("impSvsMonth")?.value || activeSvsMonth || currentMonthIso());
     const curSvs = getSvsForMonth(match, targetM);
-    if (r.svsSlot && curSvs.slots[r.svsSlot] !== "Yes") {
-      diffs.push(`+SVS ${r.svsSlot} UTC`);
+    const addedSlots = rowSlots.filter(sl => curSvs.slots[sl] !== "Yes");
+    if (addedSlots.length) {
+      diffs.push(`+SVS ${addedSlots.join(", ")} UTC`);
     } else if (r.svsStatus && r.svsStatus !== curSvs.status) {
       diffs.push(`SVS ${r.svsStatus}`);
     }
@@ -2090,38 +2092,95 @@ document.getElementById("btnAnalyzeShots").addEventListener("click", async () =>
         }
       }
 
-      const seen = new Set();
-      extractedRows = [];
+      // Deduplicate & MERGE across all screenshots in the batch so the same player NEVER appears twice!
+      const mergedMap = new Map();
+      const aliasToKey = new Map();
+      const normNameKey = nm => {
+        const clean = stripAllianceTag(nm);
+        const a = normSearch(clean).replace(/[^a-z0-9]/g, "");
+        return a.length >= 2 ? a : clean.toLowerCase();
+      };
+
       for (const r of raw) {
         const cleanName = stripAllianceTag(r.name);
         if (!r.playerId && (!cleanName || NON_PLAYER_LABELS.test(cleanName))) continue;
         const match = findMatchingPlayer(cleanName, r.playerId);
-        const key = `${match ? "id:" + match.id : (r.playerId || cleanName.toLowerCase())}|${r.hero}|${r.tInf}|${r.tLan}|${r.tMm}|${r.svsStatus || ""}|${r.svsSlot || ""}|${fmtDetectedHeroesText(r.detectedHeroes)}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
 
-        const matchedById = !!(match && r.playerId && match.playerId && String(match.playerId).trim() === String(r.playerId).trim());
-        const hasRealNewName = !!(cleanName && !/^ID\s*\d+$/i.test(cleanName));
-        const rowObj = {
-          playerId: r.playerId || (match ? (match.playerId || "") : ""),
-          name: (matchedById && hasRealNewName) ? cleanName : (match ? match.name : cleanName),
-          rawName: cleanName,
-          rank: r.rank || (match ? match.rank : "R3"),
-          power: r.power || (match ? match.power : 0),
-          fc: r.fc || (match ? match.fc : ""),
-          tInf: r.tInf || "",
-          tLan: r.tLan || "",
-          tMm: r.tMm || "",
-          svsStatus: r.svsStatus || "",
-          svsSlot: r.svsSlot || "",
-          hero: r.hero || "",
-          detectedHeroes: Array.isArray(r.detectedHeroes) ? r.detectedHeroes : [],
-          matchedId: match ? match.id : null,
-          matchedName: match ? match.name : null
-        };
+        const keys = [];
+        if (match) keys.push(`ex:${match.id}`);
+        if (r.playerId) keys.push(`pid:${String(r.playerId).trim()}`);
+        const nk = normNameKey(cleanName);
+        if (nk) keys.push(`nm:${nk}`);
+
+        let primaryKey = null;
+        for (const k of keys) {
+          if (aliasToKey.has(k)) { primaryKey = aliasToKey.get(k); break; }
+        }
+        if (!primaryKey) primaryKey = keys[0];
+        for (const k of keys) aliasToKey.set(k, primaryKey);
+
+        const incomingSlots = Array.isArray(r.svsSlots) ? r.svsSlots.filter(Boolean) : (r.svsSlot ? [r.svsSlot] : []);
+        const incomingHeroes = [...(Array.isArray(r.detectedHeroes) ? r.detectedHeroes : [])];
+        if (r.hero) incomingHeroes.push({ name: canonicalHeroName(r.hero), stars: 0 });
+
+        if (mergedMap.has(primaryKey)) {
+          const cur = mergedMap.get(primaryKey);
+          if (r.playerId && !cur.playerId) cur.playerId = String(r.playerId).trim();
+          if (r.rank && (!cur.rank || cur.rank === "R3")) cur.rank = r.rank;
+          if (r.power > (cur.power || 0)) cur.power = r.power;
+          if (r.fc && fcNum(r.fc) > fcNum(cur.fc)) cur.fc = r.fc;
+          if (r.tInf && (r.tInf === "Other" || troopRankVal(r.tInf) > troopRankVal(cur.tInf))) cur.tInf = r.tInf;
+          if (r.tLan && (r.tLan === "Other" || troopRankVal(r.tLan) > troopRankVal(cur.tLan))) cur.tLan = r.tLan;
+          if (r.tMm  && (r.tMm  === "Other" || troopRankVal(r.tMm)  > troopRankVal(cur.tMm)))  cur.tMm  = r.tMm;
+          if (r.svsStatus && (!cur.svsStatus || r.svsStatus === "Available")) cur.svsStatus = r.svsStatus;
+          for (const sl of incomingSlots) {
+            if (!cur.svsSlots.includes(sl)) cur.svsSlots.push(sl);
+          }
+          cur.svsSlot = cur.svsSlots[0] || "";
+          if (cur.svsSlots.length && !cur.svsStatus) cur.svsStatus = "Available";
+          if (r.hero && !cur.hero) cur.hero = r.hero;
+          for (const ih of incomingHeroes) {
+            const exH = cur.detectedHeroes.find(x => x.name.toLowerCase() === ih.name.toLowerCase());
+            if (!exH) cur.detectedHeroes.push({ ...ih });
+            else if (ih.stars > exH.stars) exH.stars = ih.stars;
+          }
+          if (!cur.matchedId && match) {
+            cur.matchedId = match.id;
+            cur.matchedName = match.name;
+          }
+        } else {
+          const matchedById = !!(match && r.playerId && match.playerId && String(match.playerId).trim() === String(r.playerId).trim());
+          const hasRealNewName = !!(cleanName && !/^ID\s*\d+$/i.test(cleanName));
+          mergedMap.set(primaryKey, {
+            playerId: r.playerId || (match ? (match.playerId || "") : ""),
+            name: (matchedById && hasRealNewName) ? cleanName : (match ? match.name : cleanName),
+            rawName: cleanName,
+            rank: r.rank || (match ? match.rank : "R3"),
+            power: r.power || (match ? match.power : 0),
+            fc: r.fc || (match ? match.fc : ""),
+            tInf: r.tInf || "",
+            tLan: r.tLan || "",
+            tMm: r.tMm || "",
+            svsStatus: r.svsStatus || (incomingSlots.length ? "Available" : ""),
+            svsSlot: incomingSlots[0] || "",
+            svsSlots: [...new Set(incomingSlots)],
+            hero: r.hero || "",
+            detectedHeroes: incomingHeroes.filter(x => x.name),
+            matchedId: match ? match.id : null,
+            matchedName: match ? match.name : null
+          });
+        }
+      }
+
+      extractedRows = [];
+      for (const rowObj of mergedMap.values()) {
+        const match = rowObj.matchedId ? players.find(p => p.id === rowObj.matchedId) : null;
+        // If only a single poll hero with 0 stars came from r.hero, keep it in r.hero (not duplicated in detectedHeroes)
+        if (rowObj.hero && rowObj.detectedHeroes.length === 1 && rowObj.detectedHeroes[0].name === rowObj.hero && rowObj.detectedHeroes[0].stars === 0) {
+          rowObj.detectedHeroes = [];
+        }
         const diffs = computeRowDiff(rowObj, match);
         rowObj.diffs = diffs;
-        // Only auto-check rows that actually have NEW or CHANGED info!
         rowObj.apply = diffs.length > 0;
         extractedRows.push(rowObj);
       }
@@ -2239,6 +2298,7 @@ document.getElementById("impPreviewTbody").addEventListener("input", e => {
     const parsedSvs = applySvsOverrideObj(el.value);
     extractedRows[idx].svsStatus = parsedSvs.svsStatus;
     extractedRows[idx].svsSlot = parsedSvs.svsSlot;
+    extractedRows[idx].svsSlots = parsedSvs.svsSlot ? [parsedSvs.svsSlot] : [];
   }
   else extractedRows[idx][field] = el.value;
 
@@ -2313,15 +2373,16 @@ document.getElementById("btnApplyImport").addEventListener("click", () => {
         if (r.tInf && (r.tInf === "Other" || troopRankVal(r.tInf) >= troopRankVal(existing.tInf))) existing.tInf = r.tInf;
         if (r.tLan && (r.tLan === "Other" || troopRankVal(r.tLan) >= troopRankVal(existing.tLan))) existing.tLan = r.tLan;
         if (r.tMm && (r.tMm === "Other" || troopRankVal(r.tMm) >= troopRankVal(existing.tMm))) existing.tMm = r.tMm;
-        if (r.svsStatus || r.svsSlot) {
+        const rowSlots = Array.isArray(r.svsSlots) && r.svsSlots.length ? r.svsSlots : (r.svsSlot ? [r.svsSlot] : []);
+        if (r.svsStatus || rowSlots.length) {
           const targetM = document.getElementById("impSvsMonth")?.value || activeSvsMonth || currentMonthIso();
           const curSvs = getSvsForMonth(existing, targetM);
           const nextSlots = { ...(curSvs.slots || {}) };
           let nextStatus = r.svsStatus || curSvs.status || "Available";
           if (nextStatus === "Not Available") {
             SVS_SLOTS.forEach(s => { nextSlots[s] = "No"; });
-          } else if (r.svsSlot) {
-            nextSlots[r.svsSlot] = "Yes";
+          } else {
+            for (const sl of rowSlots) nextSlots[sl] = "Yes";
           }
           existing.svsByMonth = { ...(existing.svsByMonth || {}), [targetM]: { status: nextStatus, slots: nextSlots } };
           existing.svsStatus = nextStatus;
@@ -2354,9 +2415,10 @@ document.getElementById("btnApplyImport").addEventListener("click", () => {
           if (hName) heroesObj[hName] = dh.stars >= 1 && dh.stars <= 5 ? `${dh.stars}★` : "Yes";
         }
         const targetM = document.getElementById("impSvsMonth")?.value || activeSvsMonth || currentMonthIso();
+        const rowSlots = Array.isArray(r.svsSlots) && r.svsSlots.length ? r.svsSlots : (r.svsSlot ? [r.svsSlot] : []);
         const newSvsSlots = {};
-        if (r.svsSlot) newSvsSlots[r.svsSlot] = "Yes";
-        const newSvsStatus = r.svsStatus || (r.svsSlot ? "Available" : "");
+        for (const sl of rowSlots) newSvsSlots[sl] = "Yes";
+        const newSvsStatus = r.svsStatus || (rowSlots.length ? "Available" : "");
         const newRec = {
           id: Math.max(0, ...players.map(p => p.id)) + 1,
           name: stripAllianceTag(r.name),
