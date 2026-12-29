@@ -1521,7 +1521,7 @@ async function callGeminiWithFallback(models, apiKey, bodyObj, statusEl, shotLab
       ? `Analyzing ${shotLabel} with ${modelId}...`
       : `Switching to ${modelId} for ${shotLabel}...`;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 18000);
+    const timer = setTimeout(() => controller.abort(), 45000);
     try {
       const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`, {
         method: "POST",
@@ -2129,7 +2129,9 @@ document.getElementById("btnAnalyzeShots").addEventListener("click", async () =>
       saveImportDraft();
       status.textContent = extractedRows.length
         ? `Done! Found ${extractedRows.length} player(s) — ${changedCount} with new/updated info. Review below and click Apply.`
-        : "No player entries detected. Try Gemini Vision AI for highest accuracy on stylized fonts.";
+        : (engine === "gemini"
+          ? "No player entries detected by Gemini Vision AI. Check Screenshot Type or try a clearer screenshot."
+          : "No player entries detected by Browser OCR. Switch Analysis Engine above to Gemini Vision AI.");
       renderImportPreview();
     } catch (err) {
       status.textContent = `Error: ${err.message}`;
