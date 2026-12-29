@@ -127,8 +127,9 @@
         </select>
         <select class="select" id="fSvs">
           <option value="">Any SVS Status</option>
-          <option value="Available">Available</option>
-          <option value="Not Available">Not Available</option>
+          <option value="Available">✅ Available</option>
+          <option value="Not Sure">🤔 Not Sure</option>
+          <option value="Not Available">❌ Not Available</option>
         </select>
         <select class="select" id="fSort">
           <option value="power-desc">Sort: Power ↓</option>
@@ -238,6 +239,7 @@
               <tr>
                 <th>Rank</th>
                 <th>Player</th>
+                <th>Status</th>
                 <th>Power</th>
                 <th>FC</th>
                 <th>Troops</th>
@@ -404,6 +406,11 @@
 
           <div class="thumb-grid" id="thumbGrid"></div>
 
+          <label class="imp-custom-box">
+            <span>📝 Specific instructions for these screenshots (optional)</span>
+            <textarea class="input" id="impCustomPrompt" rows="2" placeholder="e.g. Only take hero stars for PaCo · Everyone here is R4 · Ignore right side, only read troop levels · Mark these players Available for SvS 13-14 &amp; 14-15"></textarea>
+          </label>
+
           <div class="import-actions">
             <button class="btn btn-primary" id="btnAnalyzeShots" disabled>🔍 Analyze Screenshots</button>
             <button class="btn btn-ghost" id="btnClearShots">Clear Files</button>
@@ -497,6 +504,7 @@
               <select class="select" id="edSvsStatus">
                 <option value="Not Available">❌ Not Available (default)</option>
                 <option value="Available">✅ Available</option>
+                <option value="Not Sure">🤔 Not Sure</option>
               </select>
             </label>
             <label>SVS Month
@@ -664,6 +672,7 @@
             <select class="select" id="seSvsStatus">
               <option value="Not Available">❌ Not Available (default)</option>
               <option value="Available">✅ Available</option>
+              <option value="Not Sure">🤔 Not Sure</option>
             </select>
           </label>
           <label>SVS Month

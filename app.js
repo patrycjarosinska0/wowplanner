@@ -12,6 +12,7 @@ const VOTED_SUG_STORAGE_KEY = "wow_alliance_sug_votes_v2";
 const VOTER_ID_STORAGE_KEY = "wow_alliance_voter_id_v1";
 const GEMINI_KEY_STORAGE = "wow_alliance_gemini_key";
 const ENGINE_STORAGE_KEY = "wow_alliance_imp_engine_v1";
+const IMP_NOTE_DRAFT_KEY = "wow_alliance_imp_note_v1";
 const DEFAULT_PIN = "2026";
 
 const POLL_HEROES = ["Renee", "Mia", "Hendrick", "Gatot", "Norah", "Reina", "Patrick"];
@@ -393,23 +394,27 @@ function fmtMonthLabel(monthIso) {
 }
 
 function getSvsForMonth(p, monthIso = currentMonthIso()) {
+  const resolveEntry = (st, sl) => {
+    const slots = sl || {};
+    if (st === "Not Sure") return { status: "Not Sure", slots };
+    if (st === "Available" || (st !== "Not Available" && SVS_SLOTS.some(s => slots[s] === "Yes"))) {
+      return { status: "Available", slots };
+    }
+    return { status: "Not Available", slots: {} };
+  };
   const byM = p && p.svsByMonth && p.svsByMonth[monthIso];
-  if (byM) {
-    const slots = byM.slots || {};
-    const isAvail = byM.status === "Available" || SVS_SLOTS.some(s => slots[s] === "Yes");
-    return { status: isAvail ? "Available" : "Not Available", slots: isAvail ? slots : {} };
-  }
-  if (p && p.svsUpdatedMonth === monthIso) {
-    const slots = p.svsSlots || {};
-    const isAvail = p.svsStatus === "Available" || SVS_SLOTS.some(s => slots[s] === "Yes");
-    return { status: isAvail ? "Available" : "Not Available", slots: isAvail ? slots : {} };
-  }
+  if (byM) return resolveEntry(byM.status, byM.slots);
+  if (p && p.svsUpdatedMonth === monthIso) return resolveEntry(p.svsStatus, p.svsSlots);
   if (p && !p.svsUpdatedMonth && !p.svsByMonth && monthIso === "2026-12") {
-    const slots = p.svsSlots || {};
-    const isAvail = p.svsStatus === "Available" || SVS_SLOTS.some(s => slots[s] === "Yes");
-    return { status: isAvail ? "Available" : "Not Available", slots: isAvail ? slots : {} };
+    return resolveEntry(p.svsStatus, p.svsSlots);
   }
   return { status: "Not Available", slots: {} };
+}
+
+function svsBadgeHtml(status) {
+  if (status === "Available") return `<span class="tag tag-yes">✅ Available</span>`;
+  if (status === "Not Sure") return `<span class="tag tag-unsure">🤔 Not Sure</span>`;
+  return `<span class="tag tag-no">❌ Not Available</span>`;
 }
 
 function activeMembers() {
@@ -765,9 +770,7 @@ function renderRoster() {
     const shownHeroes = owned.slice(0, 6);
     const extraCnt = owned.length - shownHeroes.length;
     const curSvs = getSvsForMonth(p);
-    const svsTag = curSvs.status === "Available"
-      ? `<span class="tag tag-yes">Available</span>`
-      : `<span class="tag tag-no">Not Available</span>`;
+    const svsTag = svsBadgeHtml(curSvs.status);
     return `
       <tr data-open-player="${p.id}">
         <td class="muted col-idx" data-label="#">${idx + 1}</td>
@@ -1030,62 +1033,78 @@ function renderSvs() {
   const monthLabel = fmtMonthLabel(activeSvsMonth);
 
   const allAvail = players.filter(p => getSvsForMonth(p, activeSvsMonth).status === "Available");
-  const allUnavail = players.filter(p => getSvsForMonth(p, activeSvsMonth).status !== "Available");
+  const allUnsure = players.filter(p => getSvsForMonth(p, activeSvsMonth).status === "Not Sure");
+  const allUnavail = players.filter(p => getSvsForMonth(p, activeSvsMonth).status === "Not Available");
   const allPwr = allAvail.reduce((s, p) => s + (Number(p.power) || 0), 0);
+  const unsurePwr = allUnsure.reduce((s, p) => s + (Number(p.power) || 0), 0);
   const unavailPwr = allUnavail.reduce((s, p) => s + (Number(p.power) || 0), 0);
 
   let cardsHtml = `
-    <div class="svs-card ${activeSvsSlot === "ALL" ? "active" : ""}" data-svs-slot="ALL">
+    <div class="svs-card svs-card-avail ${activeSvsSlot === "ALL" ? "active" : ""}" data-svs-slot="ALL">
       <div class="svs-hour">✅ Available (${esc(monthLabel)})</div>
       <div class="svs-count">${allAvail.length}</div>
       <div class="muted">${fmtPower(allPwr)} total power</div>
     </div>
-  `;
-
-  cardsHtml += SVS_SLOTS.map(slot => {
-    const list = players.filter(p => getSvsForMonth(p, activeSvsMonth).slots[slot] === "Yes");
-    const pwr = list.reduce((s, p) => s + (Number(p.power) || 0), 0);
-    return `
-      <div class="svs-card ${activeSvsSlot === slot ? "active" : ""}" data-svs-slot="${slot}">
-        <div class="svs-hour">${slot} UTC</div>
-        <div class="svs-count">${list.length}</div>
-        <div class="muted">${fmtPower(pwr)} power</div>
-      </div>
-    `;
-  }).join("");
-
-  cardsHtml += `
-    <div class="svs-card ${activeSvsSlot === "UNAVAILABLE" ? "active" : ""}" data-svs-slot="UNAVAILABLE">
+    <div class="svs-card svs-card-unsure ${activeSvsSlot === "UNSURE" ? "active" : ""}" data-svs-slot="UNSURE">
+      <div class="svs-hour">🤔 Not Sure</div>
+      <div class="svs-count">${allUnsure.length}</div>
+      <div class="muted">${fmtPower(unsurePwr)} power</div>
+    </div>
+    <div class="svs-card svs-card-unavail ${activeSvsSlot === "UNAVAILABLE" ? "active" : ""}" data-svs-slot="UNAVAILABLE">
       <div class="svs-hour">❌ Not Available</div>
       <div class="svs-count">${allUnavail.length}</div>
       <div class="muted">${fmtPower(unavailPwr)} · default if unset</div>
     </div>
   `;
 
+  cardsHtml += SVS_SLOTS.map(slot => {
+    const list = players.filter(p => {
+      const sv = getSvsForMonth(p, activeSvsMonth);
+      return (sv.status === "Available" || sv.status === "Not Sure") && sv.slots[slot] === "Yes";
+    });
+    const pwr = list.reduce((s, p) => s + (Number(p.power) || 0), 0);
+    return `
+      <div class="svs-card ${activeSvsSlot === slot ? "active" : ""}" data-svs-slot="${slot}">
+        <div class="svs-hour">🕒 ${slot} UTC</div>
+        <div class="svs-count">${list.length}</div>
+        <div class="muted">${fmtPower(pwr)} power</div>
+      </div>
+    `;
+  }).join("");
+
   document.getElementById("svsSlotCards").innerHTML = cardsHtml;
 
   const list = (activeSvsSlot === "ALL"
     ? allAvail
+    : activeSvsSlot === "UNSURE"
+    ? allUnsure
     : activeSvsSlot === "UNAVAILABLE"
     ? allUnavail
-    : players.filter(p => getSvsForMonth(p, activeSvsMonth).slots[activeSvsSlot] === "Yes")
+    : players.filter(p => {
+        const sv = getSvsForMonth(p, activeSvsMonth);
+        return (sv.status === "Available" || sv.status === "Not Sure") && sv.slots[activeSvsSlot] === "Yes";
+      })
   ).sort((a, b) => (b.power || 0) - (a.power || 0));
 
   const pwr = list.reduce((s, p) => s + (Number(p.power) || 0), 0);
   document.getElementById("svsSelectedTitle").textContent = activeSvsSlot === "ALL"
-    ? `Available Players — ${monthLabel}`
+    ? `✅ Available Players — ${monthLabel}`
+    : activeSvsSlot === "UNSURE"
+    ? `🤔 Not Sure — ${monthLabel}`
     : activeSvsSlot === "UNAVAILABLE"
-    ? `Not Available — ${monthLabel}`
-    : `Available Players — ${activeSvsSlot} UTC (${monthLabel})`;
+    ? `❌ Not Available — ${monthLabel}`
+    : `🕒 ${activeSvsSlot} UTC — ${monthLabel}`;
   document.getElementById("svsSelectedMeta").textContent = `${list.length} players · ${fmtPower(pwr)} combined power`;
 
   document.getElementById("svsTbody").innerHTML = list.map(p => {
     const svs = getSvsForMonth(p, activeSvsMonth);
+    const rowCls = svs.status === "Available" ? "svs-row-avail" : svs.status === "Not Sure" ? "svs-row-unsure" : "svs-row-unavail";
     const topH = POLL_HEROES.filter(h => hasHeroVal((p.heroes || {})[h])).slice(0, 4).join(", ");
     return `
-      <tr data-open-player="${p.id}">
+      <tr class="${rowCls}" data-open-player="${p.id}">
         <td data-label="Rank"><span class="rank-badge rank-${esc(p.rank)}">${esc(p.rank)}</span></td>
         <td class="col-player" data-label="Player"><strong>${esc(p.name)}</strong></td>
+        <td data-label="Status">${svsBadgeHtml(svs.status)}</td>
         <td data-label="Power">${fmtPower(p.power)}</td>
         <td data-label="Furnace">${p.fc ? `<span class="fc-badge fc-${esc(p.fc)}">${esc(p.fc)}</span>` : "—"}</td>
         <td data-label="Troops">${troopBadges(p)}</td>
@@ -1222,10 +1241,22 @@ document.addEventListener("keydown", e => {
   else if (e.key === "ArrowRight" && uploadedFiles.length > 1) openShotLightbox((lightboxIdx + 1) % uploadedFiles.length);
 });
 
+const impCustomPromptEl = document.getElementById("impCustomPrompt");
+if (impCustomPromptEl) {
+  impCustomPromptEl.value = localStorage.getItem(IMP_NOTE_DRAFT_KEY) || "";
+  impCustomPromptEl.addEventListener("input", () => {
+    localStorage.setItem(IMP_NOTE_DRAFT_KEY, impCustomPromptEl.value);
+  });
+}
+
 document.getElementById("btnClearShots").addEventListener("click", () => {
   uploadedFiles = [];
   extractedRows = [];
   saveImportDraft();
+  if (impCustomPromptEl) {
+    impCustomPromptEl.value = "";
+    localStorage.removeItem(IMP_NOTE_DRAFT_KEY);
+  }
   fileInput.value = "";
   renderThumbs();
   document.getElementById("impPreviewPanel").classList.add("hidden");
@@ -1484,7 +1515,7 @@ async function callGeminiWithFallback(models, apiKey, bodyObj, statusEl, shotLab
   throw lastErr || new Error("All Gemini models are temporarily busy. Please try again in a moment.");
 }
 
-async function analyzeWithGemini(files, apiKey, shotType, heroOverride, troopOverride) {
+async function analyzeWithGemini(files, apiKey, shotType, heroOverride, troopOverride, customPrompt = "") {
   const results = [];
   const status = document.getElementById("impStatus");
   const ov = applyTroopOverrideObj(troopOverride);
@@ -1503,8 +1534,11 @@ async function analyzeWithGemini(files, apiKey, shotType, heroOverride, troopOve
       : shotType === "battle_report"
       ? "\nUSER SELECTED MODE: BATTLE REPORT. Set screenType=\"battle_report\". Match ONLY exact case-sensitive \"[WoW]\" (NEVER \"[wOw]\"), identify wowSide (\"left\" or \"right\") and wowName, and extract ONLY that side's heroes + stars, troop tiers, and FC badge.\n"
       : "";
+    const customHint = String(customPrompt || "").trim()
+      ? `\nHIGHEST-PRIORITY USER INSTRUCTION (FOLLOW THIS EXACTLY OVER ALL DEFAULTS): ${String(customPrompt).trim()}\n`
+      : "";
     const prompt = `Extract Whiteout Survival player data from this screenshot as strict JSON:
-{"screenType":"profile|roster|poll_options|poll|troops|battle_report","pollOption":null_or_number,"pollOptions":{"1":"option 1 text"},"battleReport":{"wowSide":"left|right|","wowName":"","left":{"tInf":"T12|T11|T10|Other|","tLan":"T12|T11|T10|Other|","tMm":"T12|T11|T10|Other|","fc":"FC10|FC9|...","heroes":[{"name":"HeroName","stars":5}]},"right":{"tInf":"T12|T11|T10|Other|","tLan":"T12|T11|T10|Other|","tMm":"T12|T11|T10|Other|","fc":"FC10|FC9|...","heroes":[{"name":"HeroName","stars":5}]}},"players":[{"playerId":"digits_or_empty","name":"string","rank":"R5|R4|R3|R2|R1|","powerM":number_in_millions,"fc":"FC10|FC9|...","tInf":"T12|T11|T10|Other|None|","tLan":"T12|T11|T10|Other|None|","tMm":"T12|T11|T10|Other|None|","heroes":[{"name":"HeroName","stars":5}]}]}${modeHint}
+{"screenType":"profile|roster|poll_options|poll|troops|battle_report","pollOption":null_or_number,"pollOptions":{"1":"option 1 text"},"battleReport":{"wowSide":"left|right|","wowName":"","left":{"tInf":"T12|T11|T10|Other|","tLan":"T12|T11|T10|Other|","tMm":"T12|T11|T10|Other|","fc":"FC10|FC9|...","heroes":[{"name":"HeroName","stars":5}]},"right":{"tInf":"T12|T11|T10|Other|","tLan":"T12|T11|T10|Other|","tMm":"T12|T11|T10|Other|","fc":"FC10|FC9|...","heroes":[{"name":"HeroName","stars":5}]}},"players":[{"playerId":"digits_or_empty","name":"string","rank":"R5|R4|R3|R2|R1|","powerM":number_in_millions,"fc":"FC10|FC9|...","tInf":"T12|T11|T10|Other|None|","tLan":"T12|T11|T10|Other|None|","tMm":"T12|T11|T10|Other|None|","heroes":[{"name":"HeroName","stars":5}]}]}${modeHint}${customHint}
 HERO PORTRAIT LEGEND (use BOTH face + top-left class icon [Shield=Infantry, Spear/Lance=Lancer, Bow=Marksman] + bottom-right Season badge S2..S13 to identify EVERY hero portrait with 100% accuracy):
 ${heroLegendStr}
 STAR LEVEL RULE: At the bottom of each hero portrait there are 5 snowflake/star slots. Count ONLY the glowing/lit cyan-blue stars (1 to 5). Unlit/dark/orange stars do NOT count (e.g. 4 lit blue stars + 1 dark/orange star = 4, 5 lit blue stars = 5).
@@ -1978,7 +2012,8 @@ document.getElementById("btnAnalyzeShots").addEventListener("click", async () =>
           return;
         }
         localStorage.setItem(GEMINI_KEY_STORAGE, key);
-        raw = await analyzeWithGemini(uploadedFiles, key, shotType, heroOverride, troopOverride);
+        const customPrompt = (document.getElementById("impCustomPrompt")?.value || "").trim();
+        raw = await analyzeWithGemini(uploadedFiles, key, shotType, heroOverride, troopOverride, customPrompt);
       } else {
         if (shotType === "heroes_stars" || shotType === "battle_report") {
           status.textContent = "Hero Portrait & Battle Report recognition requires Gemini Vision AI. Switch Analysis Engine above to Gemini Vision AI.";
@@ -2284,12 +2319,13 @@ document.getElementById("edSvsMonth").addEventListener("change", () => {
 });
 
 function toggleEdSvsWrap() {
-  const isAvail = document.getElementById("edSvsStatus").value === "Available";
-  document.getElementById("edSvsWrap").classList.toggle("hidden", !isAvail);
+  const st = document.getElementById("edSvsStatus").value;
+  document.getElementById("edSvsWrap").classList.toggle("hidden", st !== "Available" && st !== "Not Sure");
 }
 document.getElementById("edSvsStatus").addEventListener("change", () => {
   toggleEdSvsWrap();
-  if (document.getElementById("edSvsStatus").value !== "Available") {
+  const st = document.getElementById("edSvsStatus").value;
+  if (st !== "Available" && st !== "Not Sure") {
     document.querySelectorAll('input[name="edSlot"]').forEach(cb => { cb.checked = false; });
   }
 });
@@ -2364,7 +2400,7 @@ document.getElementById("playerForm").addEventListener("submit", e => {
     const svsMonth = document.getElementById("edSvsMonth").value || currentMonthIso();
     const slotsObj = {};
     document.querySelectorAll('input[name="edSlot"]').forEach(cb => {
-      slotsObj[cb.value] = (svsStatus === "Available" && cb.checked) ? "Yes" : "No";
+      slotsObj[cb.value] = ((svsStatus === "Available" || svsStatus === "Not Sure") && cb.checked) ? "Yes" : "No";
     });
 
     const existingRec = idVal ? players.find(p => p.id === Number(idVal)) : null;
@@ -2451,7 +2487,7 @@ function openPlayerModal(id) {
     <div class="detail-grid">
       <div class="detail-box"><div class="k">Power</div><div class="v">${fmtPower(p.power)}</div></div>
       <div class="detail-box"><div class="k">Furnace</div><div class="v">${esc(p.fc || "—")}</div></div>
-      <div class="detail-box"><div class="k">SVS (${esc(fmtMonthLabel(activeSvsMonth || currentMonthIso()))})</div><div class="v">${esc(modalSvs.status)}</div></div>
+      <div class="detail-box"><div class="k">SVS (${esc(fmtMonthLabel(activeSvsMonth || currentMonthIso()))})</div><div class="v">${svsBadgeHtml(modalSvs.status)}</div></div>
       <div class="detail-box"><div class="k">Infantry</div><div class="v">${esc(p.tInf || "—")} <span class="muted">${esc(p.infCamp || "")}</span></div></div>
       <div class="detail-box"><div class="k">Lancer</div><div class="v">${esc(p.tLan || "—")} <span class="muted">${esc(p.lanCamp || "")}</span></div></div>
       <div class="detail-box"><div class="k">Marksman</div><div class="v">${esc(p.tMm || "—")} <span class="muted">${esc(p.mmCamp || "")}</span></div></div>
@@ -2788,13 +2824,14 @@ document.getElementById("selfPassForm").addEventListener("submit", async e => {
 });
 
 function toggleSeSvsWrap() {
-  const isAvail = document.getElementById("seSvsStatus").value === "Available";
-  document.getElementById("seSvsWrap").classList.toggle("hidden", !isAvail);
+  const st = document.getElementById("seSvsStatus").value;
+  document.getElementById("seSvsWrap").classList.toggle("hidden", st !== "Available" && st !== "Not Sure");
 }
 
 document.getElementById("seSvsStatus").addEventListener("change", () => {
   toggleSeSvsWrap();
-  if (document.getElementById("seSvsStatus").value !== "Available") {
+  const st = document.getElementById("seSvsStatus").value;
+  if (st !== "Available" && st !== "Not Sure") {
     document.querySelectorAll('input[name="seSlot"]').forEach(cb => { cb.checked = false; });
   }
 });
@@ -2868,7 +2905,7 @@ document.getElementById("selfEditForm").addEventListener("submit", async e => {
   });
   const slotsObj = {};
   document.querySelectorAll('input[name="seSlot"]').forEach(cb => {
-    slotsObj[cb.value] = (svsStatus === "Available" && cb.checked) ? "Yes" : "No";
+    slotsObj[cb.value] = ((svsStatus === "Available" || svsStatus === "Not Sure") && cb.checked) ? "Yes" : "No";
   });
   const svsByMonth = { ...(p.svsByMonth || {}) };
   svsByMonth[svsUpdatedMonth] = { status: svsStatus, slots: slotsObj };
