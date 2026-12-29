@@ -2242,7 +2242,7 @@ document.getElementById("impPreviewTbody").addEventListener("input", e => {
   }
   else extractedRows[idx][field] = el.value;
 
-  // If user edits Player ID and it matches an existing player, link to that player & detect name change
+  // If user edits Player ID and it matches an existing player, link to that player & update status badge live!
   if (field === "playerId") {
     const cleanId = String(extractedRows[idx].playerId || "").trim();
     const byId = cleanId ? players.find(p => p.playerId && String(p.playerId).trim() === cleanId) : null;
@@ -2251,7 +2251,38 @@ document.getElementById("impPreviewTbody").addEventListener("input", e => {
       extractedRows[idx].matchedName = byId.name;
       extractedRows[idx].diffs = computeRowDiff(extractedRows[idx], byId);
       extractedRows[idx].apply = extractedRows[idx].diffs.length > 0;
+    } else {
+      const byName = findMatchingPlayer(extractedRows[idx].name, "");
+      extractedRows[idx].matchedId = byName ? byName.id : null;
+      extractedRows[idx].matchedName = byName ? byName.name : null;
+      extractedRows[idx].diffs = computeRowDiff(extractedRows[idx], byName);
+      extractedRows[idx].apply = extractedRows[idx].diffs.length > 0;
     }
+    const tr = el.closest("tr");
+    if (tr) {
+      const r = extractedRows[idx];
+      const cells = tr.querySelectorAll("td");
+      const chk = tr.querySelector('input[data-imp-field="apply"]');
+      if (chk) chk.checked = r.apply;
+      if (cells[1]) {
+        cells[1].innerHTML = !r.matchedId
+          ? '<span class="tag tag-yes">NEW</span>'
+          : r.diffs.length > 0
+          ? '<span class="tag tag-t11">UPDATE</span>'
+          : '<span class="tag">UP TO DATE</span>';
+      }
+      if (cells[2]) {
+        cells[2].innerHTML = r.diffs.length
+          ? r.diffs.map(d => `<span class="tag tag-t12" style="margin:1px 2px;">${esc(d)}</span>`).join("")
+          : '<span class="muted">No changes</span>';
+      }
+      tr.style.opacity = r.diffs.length === 0 ? "0.55" : "";
+    }
+    const updates = extractedRows.filter(r => r.matchedId && r.diffs.length > 0).length;
+    const unchanged = extractedRows.filter(r => r.matchedId && r.diffs.length === 0).length;
+    const adds = extractedRows.filter(r => !r.matchedId).length;
+    document.getElementById("impPreviewSummary").textContent =
+      `${updates} update(s) · ${adds} new player(s) · ${unchanged} already up-to-date (unchecked). Only checked changes will be applied.`;
   }
   saveImportDraft();
 });
