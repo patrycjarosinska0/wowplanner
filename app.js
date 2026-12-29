@@ -1248,6 +1248,10 @@ if (impCustomPromptEl) {
     localStorage.setItem(IMP_NOTE_DRAFT_KEY, impCustomPromptEl.value);
   });
 }
+const impSvsMonthEl = document.getElementById("impSvsMonth");
+if (impSvsMonthEl && !impSvsMonthEl.value) {
+  impSvsMonthEl.value = currentMonthIso();
+}
 
 document.getElementById("btnClearShots").addEventListener("click", () => {
   uploadedFiles = [];
@@ -1414,9 +1418,42 @@ function troopRankVal(t) {
   return t === "T12" ? 5 : t === "T11" ? 4 : t === "T10" ? 3 : t === "Other" ? 2 : t === "None" ? 1 : 0;
 }
 
+function applySvsOverrideObj(svsOverride, customPrompt = "") {
+  if (svsOverride === "AVAIL_12-13") return { svsStatus: "Available", svsSlot: "12-13" };
+  if (svsOverride === "AVAIL_13-14") return { svsStatus: "Available", svsSlot: "13-14" };
+  if (svsOverride === "AVAIL_14-15") return { svsStatus: "Available", svsSlot: "14-15" };
+  if (svsOverride === "AVAIL_15-16") return { svsStatus: "Available", svsSlot: "15-16" };
+  if (svsOverride === "AVAIL_16-17") return { svsStatus: "Available", svsSlot: "16-17" };
+  if (svsOverride === "AVAIL_ALL")   return { svsStatus: "Available", svsSlot: "" };
+  if (svsOverride === "UNSURE")      return { svsStatus: "Not Sure", svsSlot: "" };
+  if (svsOverride === "UNAVAIL")     return { svsStatus: "Not Available", svsSlot: "" };
+  // Also infer SVS intent directly from the custom instructions box if the user mentioned SvS / slot
+  const note = String(customPrompt || "");
+  if (/\bsvs\b|availability/i.test(note)) {
+    const slotM = note.match(/\b(12\s*[-–]\s*13|13\s*[-–]\s*14|14\s*[-–]\s*15|15\s*[-–]\s*16|16\s*[-–]\s*17)\b/);
+    const slot = slotM ? slotM[1].replace(/\s*[–-]\s*/, "-") : "";
+    if (/not\s*sure|unsure|maybe/i.test(note)) return { svsStatus: "Not Sure", svsSlot: slot };
+    if (/not\s*avail|unavail/i.test(note)) return { svsStatus: "Not Available", svsSlot: "" };
+    return { svsStatus: "Available", svsSlot: slot };
+  }
+  return { svsStatus: "", svsSlot: "" };
+}
+
 function parsePollOptionLabel(label) {
   const s = String(label || "");
-  const out = { tInf: "", tLan: "", tMm: "", hero: "" };
+  const out = { tInf: "", tLan: "", tMm: "", hero: "", svsStatus: "", svsSlot: "" };
+  // Check SVS time slots / availability first
+  const slotM = s.match(/\b(12\s*[-–]\s*13|13\s*[-–]\s*14|14\s*[-–]\s*15|15\s*[-–]\s*16|16\s*[-–]\s*17)\b/);
+  if (slotM) {
+    out.svsSlot = slotM[1].replace(/\s*[–-]\s*/, "-");
+    out.svsStatus = /not\s*sure|unsure|maybe/i.test(s) ? "Not Sure" : "Available";
+  } else if (/not\s*sure|unsure|maybe/i.test(s)) {
+    out.svsStatus = "Not Sure";
+  } else if (/not\s*avail|unavail|cannot|can't/i.test(s)) {
+    out.svsStatus = "Not Available";
+  } else if (/\bsvs\b|\bavailable\b|\ball\s*hours?\b/i.test(s)) {
+    out.svsStatus = "Available";
+  }
   const tier = /T12|Exh?alted/i.test(s) ? "T12"
     : /T11|Helios/i.test(s) ? "T11"
     : /T10|Regular|Apex/i.test(s) ? "T10"
@@ -1432,8 +1469,10 @@ function parsePollOptionLabel(label) {
       out.tInf = tier; out.tLan = tier; out.tMm = tier;
     }
   }
-  const heroMatch = ALL_HEROES.find(h => s.toLowerCase().includes(h.toLowerCase()));
-  if (heroMatch) out.hero = heroMatch;
+  if (!out.svsStatus && !tier) {
+    const heroMatch = ALL_HEROES.find(h => s.toLowerCase().includes(h.toLowerCase()));
+    if (heroMatch) out.hero = heroMatch;
+  }
   return out;
 }
 
@@ -1515,10 +1554,11 @@ async function callGeminiWithFallback(models, apiKey, bodyObj, statusEl, shotLab
   throw lastErr || new Error("All Gemini models are temporarily busy. Please try again in a moment.");
 }
 
-async function analyzeWithGemini(files, apiKey, shotType, heroOverride, troopOverride, customPrompt = "") {
+async function analyzeWithGemini(files, apiKey, shotType, heroOverride, troopOverride, customPrompt = "", svsOverride = "") {
   const results = [];
   const status = document.getElementById("impStatus");
   const ov = applyTroopOverrideObj(troopOverride);
+  const svsOv = applySvsOverrideObj(svsOverride, customPrompt);
 
   status.textContent = "Connecting to Gemini Vision...";
   const modelList = await pickGeminiModels(apiKey);
@@ -1533,12 +1573,14 @@ async function analyzeWithGemini(files, apiKey, shotType, heroOverride, troopOve
       ? "\nUSER SELECTED MODE: HERO PORTRAITS & STARS. Focus heavily on identifying EVERY visible [WoW] player's hero portraits (using face + top-left Shield/Spear/Bow class icon + bottom-right S1-S13 season badge) and counting ONLY the glowing cyan-blue stars (1-5) at the bottom of each portrait. Also capture any visible troop tiers and FC badges.\n"
       : shotType === "battle_report"
       ? "\nUSER SELECTED MODE: BATTLE REPORT. Set screenType=\"battle_report\". Match ONLY exact case-sensitive \"[WoW]\" (NEVER \"[wOw]\"), identify wowSide (\"left\" or \"right\") and wowName, and extract ONLY that side's heroes + stars, troop tiers, and FC badge.\n"
+      : shotType === "svs"
+      ? "\nUSER SELECTED MODE: SVS AVAILABILITY POLL. If this is an Alliance Vote options list (e.g. '2 12-13 UTC', '3 13-14', '4 14-15 UTC', 'Not Sure', 'Not Available'), set screenType=\"poll_options\" and fill pollOptions. If this is a Voted Members screen ('selected option N'), set screenType=\"poll\", pollOption=N, and extract EVERY player card (name, rank, power, fc). Do NOT assign Hero Poll votes.\n"
       : "";
     const customHint = String(customPrompt || "").trim()
       ? `\nHIGHEST-PRIORITY USER INSTRUCTION (FOLLOW THIS EXACTLY OVER ALL DEFAULTS): ${String(customPrompt).trim()}\n`
       : "";
     const prompt = `Extract Whiteout Survival player data from this screenshot as strict JSON:
-{"screenType":"profile|roster|poll_options|poll|troops|battle_report","pollOption":null_or_number,"pollOptions":{"1":"option 1 text"},"battleReport":{"wowSide":"left|right|","wowName":"","left":{"tInf":"T12|T11|T10|Other|","tLan":"T12|T11|T10|Other|","tMm":"T12|T11|T10|Other|","fc":"FC10|FC9|...","heroes":[{"name":"HeroName","stars":5}]},"right":{"tInf":"T12|T11|T10|Other|","tLan":"T12|T11|T10|Other|","tMm":"T12|T11|T10|Other|","fc":"FC10|FC9|...","heroes":[{"name":"HeroName","stars":5}]}},"players":[{"playerId":"digits_or_empty","name":"string","rank":"R5|R4|R3|R2|R1|","powerM":number_in_millions,"fc":"FC10|FC9|...","tInf":"T12|T11|T10|Other|None|","tLan":"T12|T11|T10|Other|None|","tMm":"T12|T11|T10|Other|None|","heroes":[{"name":"HeroName","stars":5}]}]}${modeHint}${customHint}
+{"screenType":"profile|roster|poll_options|poll|troops|battle_report","pollOption":null_or_number,"pollOptions":{"1":"option 1 text"},"battleReport":{"wowSide":"left|right|","wowName":"","left":{"tInf":"T12|T11|T10|Other|","tLan":"T12|T11|T10|Other|","tMm":"T12|T11|T10|Other|","fc":"FC10|FC9|...","heroes":[{"name":"HeroName","stars":5}]},"right":{"tInf":"T12|T11|T10|Other|","tLan":"T12|T11|T10|Other|","tMm":"T12|T11|T10|Other|","fc":"FC10|FC9|...","heroes":[{"name":"HeroName","stars":5}]}},"players":[{"playerId":"digits_or_empty","name":"string","rank":"R5|R4|R3|R2|R1|","powerM":number_in_millions,"fc":"FC10|FC9|...","tInf":"T12|T11|T10|Other|None|","tLan":"T12|T11|T10|Other|None|","tMm":"T12|T11|T10|Other|None|","svsStatus":"Available|Not Sure|Not Available|","svsSlot":"12-13|13-14|14-15|15-16|16-17|","heroes":[{"name":"HeroName","stars":5}]}]}${modeHint}${customHint}
 HERO PORTRAIT LEGEND (use BOTH face + top-left class icon [Shield=Infantry, Spear/Lance=Lancer, Bow=Marksman] + bottom-right Season badge S2..S13 to identify EVERY hero portrait with 100% accuracy):
 ${heroLegendStr}
 STAR LEVEL RULE: At the bottom of each hero portrait there are 5 snowflake/star slots. Count ONLY the glowing/lit cyan-blue stars (1 to 5). Unlit/dark/orange stars do NOT count (e.g. 4 lit blue stars + 1 dark/orange star = 4, 5 lit blue stars = 5).
@@ -1648,11 +1690,12 @@ Return ONLY valid JSON.`;
     if (parsed.screenType === "poll_options" || parsed.screenType === "battle_report") continue;
     const optKey = parsed.pollOption != null ? String(parsed.pollOption).trim() : "";
     const mappedLabel = optKey ? (pollOptionMap[optKey] || "") : "";
-    const mapped = mappedLabel ? parsePollOptionLabel(mappedLabel) : { tInf: "", tLan: "", tMm: "", hero: "" };
+    const mapped = mappedLabel ? parsePollOptionLabel(mappedLabel) : { tInf: "", tLan: "", tMm: "", hero: "", svsStatus: "", svsSlot: "" };
     const hasMappedTroops = !!(mapped.tInf || mapped.tLan || mapped.tMm);
+    const hasMappedSvs = !!(mapped.svsStatus || mapped.svsSlot || svsOv.svsStatus || svsOv.svsSlot || shotType === "svs");
 
-    const optHero = heroOverride || mapped.hero || (!hasMappedTroops && parsed.pollOption >= 1 && parsed.pollOption <= 7 ? POLL_HEROES[parsed.pollOption - 1] : "");
-    const isHeroPoll = shotType === "poll" || (shotType === "auto" && parsed.screenType === "poll" && !troopOverride && !hasMappedTroops && !!optHero);
+    const optHero = heroOverride || mapped.hero || (!hasMappedTroops && !hasMappedSvs && parsed.pollOption >= 1 && parsed.pollOption <= 7 ? POLL_HEROES[parsed.pollOption - 1] : "");
+    const isHeroPoll = shotType === "poll" || (shotType === "auto" && parsed.screenType === "poll" && !troopOverride && !hasMappedTroops && !hasMappedSvs && !!optHero);
     const rawPlayers = (parsed.screenType === "profile" || shotType === "profile")
       ? (parsed.players || []).slice(0, 1)
       : (parsed.players || []);
@@ -1661,6 +1704,8 @@ Return ONLY valid JSON.`;
       if (isOtherAllianceTag(pl.name)) continue;
       const cleanName = stripAllianceTag(pl.name || "");
       if (!cleanName || NON_PLAYER_LABELS.test(cleanName)) continue;
+      const effSvsStatus = svsOv.svsStatus || mapped.svsStatus || pl.svsStatus || (shotType === "svs" ? "Available" : "");
+      const effSvsSlot   = svsOv.svsSlot   || mapped.svsSlot   || pl.svsSlot   || "";
       results.push({
         playerId: String(pl.playerId || "").replace(/\D/g, ""),
         name: cleanName,
@@ -1670,6 +1715,8 @@ Return ONLY valid JSON.`;
         tInf: ov.tInf || mapped.tInf || pl.tInf || "",
         tLan: ov.tLan || mapped.tLan || pl.tLan || "",
         tMm: ov.tMm || mapped.tMm || pl.tMm || "",
+        svsStatus: effSvsStatus,
+        svsSlot: effSvsSlot,
         hero: isHeroPoll ? optHero : "",
         detectedHeroes: normHeroArr(pl.heroes)
       });
@@ -1981,6 +2028,15 @@ function computeRowDiff(r, match) {
   if (r.tInf && r.tInf !== match.tInf && (r.tInf === "Other" || troopRankVal(r.tInf) > troopRankVal(match.tInf))) diffs.push(`Inf ${r.tInf}`);
   if (r.tLan && r.tLan !== match.tLan && (r.tLan === "Other" || troopRankVal(r.tLan) > troopRankVal(match.tLan))) diffs.push(`Lan ${r.tLan}`);
   if (r.tMm  && r.tMm  !== match.tMm  && (r.tMm  === "Other" || troopRankVal(r.tMm)  > troopRankVal(match.tMm)))  diffs.push(`MM ${r.tMm}`);
+  if (r.svsStatus || r.svsSlot) {
+    const targetM = (document.getElementById("impSvsMonth")?.value || activeSvsMonth || currentMonthIso());
+    const curSvs = getSvsForMonth(match, targetM);
+    if (r.svsSlot && curSvs.slots[r.svsSlot] !== "Yes") {
+      diffs.push(`+SVS ${r.svsSlot} UTC`);
+    } else if (r.svsStatus && r.svsStatus !== curSvs.status) {
+      diffs.push(`SVS ${r.svsStatus}`);
+    }
+  }
   if (r.hero && !hasHeroVal((match.heroes || {})[r.hero])) diffs.push(`+${r.hero} MAX`);
   for (const dh of (r.detectedHeroes || [])) {
     const cur = (match.heroes || {})[dh.name];
@@ -1998,6 +2054,7 @@ document.getElementById("btnAnalyzeShots").addEventListener("click", async () =>
     const shotType = document.getElementById("impType").value;
     const heroOverride = document.getElementById("impHeroOverride").value;
     const troopOverride = document.getElementById("impTroopOverride").value;
+    const svsOverride = document.getElementById("impSvsOverride")?.value || "";
     const status = document.getElementById("impStatus");
     const btn = document.getElementById("btnAnalyzeShots");
     btn.disabled = true;
@@ -2013,7 +2070,7 @@ document.getElementById("btnAnalyzeShots").addEventListener("click", async () =>
         }
         localStorage.setItem(GEMINI_KEY_STORAGE, key);
         const customPrompt = (document.getElementById("impCustomPrompt")?.value || "").trim();
-        raw = await analyzeWithGemini(uploadedFiles, key, shotType, heroOverride, troopOverride, customPrompt);
+        raw = await analyzeWithGemini(uploadedFiles, key, shotType, heroOverride, troopOverride, customPrompt, svsOverride);
       } else {
         if (shotType === "heroes_stars" || shotType === "battle_report") {
           status.textContent = "Hero Portrait & Battle Report recognition requires Gemini Vision AI. Switch Analysis Engine above to Gemini Vision AI.";
@@ -2021,6 +2078,15 @@ document.getElementById("btnAnalyzeShots").addEventListener("click", async () =>
           return;
         }
         raw = await analyzeWithOCR(uploadedFiles, shotType, heroOverride, troopOverride);
+        const svsOv = applySvsOverrideObj(svsOverride, document.getElementById("impCustomPrompt")?.value || "");
+        if (svsOv.svsStatus || svsOv.svsSlot || shotType === "svs") {
+          raw = raw.map(x => ({
+            ...x,
+            svsStatus: svsOv.svsStatus || (shotType === "svs" ? "Available" : ""),
+            svsSlot: svsOv.svsSlot || "",
+            hero: ""
+          }));
+        }
       }
 
       const seen = new Set();
@@ -2029,7 +2095,7 @@ document.getElementById("btnAnalyzeShots").addEventListener("click", async () =>
         const cleanName = stripAllianceTag(r.name);
         if (!r.playerId && (!cleanName || NON_PLAYER_LABELS.test(cleanName))) continue;
         const match = findMatchingPlayer(cleanName, r.playerId);
-        const key = `${match ? "id:" + match.id : (r.playerId || cleanName.toLowerCase())}|${r.hero}|${r.tInf}|${r.tLan}|${r.tMm}|${fmtDetectedHeroesText(r.detectedHeroes)}`;
+        const key = `${match ? "id:" + match.id : (r.playerId || cleanName.toLowerCase())}|${r.hero}|${r.tInf}|${r.tLan}|${r.tMm}|${r.svsStatus || ""}|${r.svsSlot || ""}|${fmtDetectedHeroesText(r.detectedHeroes)}`;
         if (seen.has(key)) continue;
         seen.add(key);
 
@@ -2045,6 +2111,8 @@ document.getElementById("btnAnalyzeShots").addEventListener("click", async () =>
           tInf: r.tInf || "",
           tLan: r.tLan || "",
           tMm: r.tMm || "",
+          svsStatus: r.svsStatus || "",
+          svsSlot: r.svsSlot || "",
           hero: r.hero || "",
           detectedHeroes: Array.isArray(r.detectedHeroes) ? r.detectedHeroes : [],
           matchedId: match ? match.id : null,
@@ -2123,6 +2191,27 @@ function renderImportPreview() {
         <td>${tierSelect(i, "tLan", r.tLan)}</td>
         <td>${tierSelect(i, "tMm", r.tMm)}</td>
         <td>
+          <select class="mini-select" data-imp-idx="${i}" data-imp-field="svsCombo">
+            <option value="">—</option>
+            ${[
+              ["AVAIL_12-13", "✅ 12–13 UTC"],
+              ["AVAIL_13-14", "✅ 13–14 UTC"],
+              ["AVAIL_14-15", "✅ 14–15 UTC"],
+              ["AVAIL_15-16", "✅ 15–16 UTC"],
+              ["AVAIL_16-17", "✅ 16–17 UTC"],
+              ["AVAIL_ALL",   "✅ Available"],
+              ["UNSURE",      "🤔 Not Sure"],
+              ["UNAVAIL",     "❌ Not Avail"]
+            ].map(([val, lbl]) => {
+              const curVal = r.svsStatus === "Not Sure" ? "UNSURE"
+                : r.svsStatus === "Not Available" ? "UNAVAIL"
+                : r.svsSlot ? `AVAIL_${r.svsSlot}`
+                : r.svsStatus === "Available" ? "AVAIL_ALL" : "";
+              return `<option value="${val}" ${curVal === val ? "selected" : ""}>${lbl}</option>`;
+            }).join("")}
+          </select>
+        </td>
+        <td>
           ${(r.detectedHeroes && r.detectedHeroes.length)
             ? `<input type="text" class="mini-input" style="min-width:170px;" data-imp-idx="${i}" data-imp-field="detectedHeroes" value="${esc(fmtDetectedHeroesText(r.detectedHeroes))}" placeholder="e.g. Hector 5★, Mia 4★" />`
             : `<select class="mini-select" data-imp-idx="${i}" data-imp-field="hero">
@@ -2143,6 +2232,11 @@ document.getElementById("impPreviewTbody").addEventListener("input", e => {
   if (field === "apply") extractedRows[idx].apply = el.checked;
   else if (field === "power") extractedRows[idx].power = parsePowerInput(el.value);
   else if (field === "detectedHeroes") extractedRows[idx].detectedHeroes = parseDetectedHeroesText(el.value);
+  else if (field === "svsCombo") {
+    const parsedSvs = applySvsOverrideObj(el.value);
+    extractedRows[idx].svsStatus = parsedSvs.svsStatus;
+    extractedRows[idx].svsSlot = parsedSvs.svsSlot;
+  }
   else extractedRows[idx][field] = el.value;
 
   // If user edits Player ID and it matches an existing player, link to that player & detect name change
@@ -2185,6 +2279,21 @@ document.getElementById("btnApplyImport").addEventListener("click", () => {
         if (r.tInf && (r.tInf === "Other" || troopRankVal(r.tInf) >= troopRankVal(existing.tInf))) existing.tInf = r.tInf;
         if (r.tLan && (r.tLan === "Other" || troopRankVal(r.tLan) >= troopRankVal(existing.tLan))) existing.tLan = r.tLan;
         if (r.tMm && (r.tMm === "Other" || troopRankVal(r.tMm) >= troopRankVal(existing.tMm))) existing.tMm = r.tMm;
+        if (r.svsStatus || r.svsSlot) {
+          const targetM = document.getElementById("impSvsMonth")?.value || activeSvsMonth || currentMonthIso();
+          const curSvs = getSvsForMonth(existing, targetM);
+          const nextSlots = { ...(curSvs.slots || {}) };
+          let nextStatus = r.svsStatus || curSvs.status || "Available";
+          if (nextStatus === "Not Available") {
+            SVS_SLOTS.forEach(s => { nextSlots[s] = "No"; });
+          } else if (r.svsSlot) {
+            nextSlots[r.svsSlot] = "Yes";
+          }
+          existing.svsByMonth = { ...(existing.svsByMonth || {}), [targetM]: { status: nextStatus, slots: nextSlots } };
+          existing.svsStatus = nextStatus;
+          existing.svsSlots = nextSlots;
+          existing.svsUpdatedMonth = targetM;
+        }
         if (r.hero) {
           existing.heroes = existing.heroes || {};
           if (!hasHeroVal(existing.heroes[r.hero])) existing.heroes[r.hero] = "Yes";
@@ -2210,6 +2319,10 @@ document.getElementById("btnApplyImport").addEventListener("click", () => {
           const hName = canonicalHeroName(dh.name);
           if (hName) heroesObj[hName] = dh.stars >= 1 && dh.stars <= 5 ? `${dh.stars}★` : "Yes";
         }
+        const targetM = document.getElementById("impSvsMonth")?.value || activeSvsMonth || currentMonthIso();
+        const newSvsSlots = {};
+        if (r.svsSlot) newSvsSlots[r.svsSlot] = "Yes";
+        const newSvsStatus = r.svsStatus || (r.svsSlot ? "Available" : "");
         const newRec = {
           id: Math.max(0, ...players.map(p => p.id)) + 1,
           name: stripAllianceTag(r.name),
@@ -2222,8 +2335,10 @@ document.getElementById("btnApplyImport").addEventListener("click", () => {
           infCamp: "", mmCamp: "", lanCamp: "",
           tInf: r.tInf || "", tLan: r.tLan || "", tMm: r.tMm || "",
           heroes: heroesObj,
-          svsStatus: "",
-          svsSlots: {},
+          svsStatus: newSvsStatus,
+          svsUpdatedMonth: newSvsStatus ? targetM : "",
+          svsSlots: newSvsSlots,
+          svsByMonth: newSvsStatus ? { [targetM]: { status: newSvsStatus, slots: newSvsSlots } } : {},
           notes: "Imported from screenshot"
         };
         players.push(newRec);

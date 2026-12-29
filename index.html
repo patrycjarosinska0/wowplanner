@@ -340,6 +340,7 @@
             <label>Screenshot Type
               <select class="select" id="impType">
                 <option value="auto">Auto-Detect (All Screenshot Types)</option>
+                <option value="svs">SVS Availability (Poll / Schedule)</option>
                 <option value="heroes_stars">Hero Portraits &amp; Stars (Bear Rally / Squad)</option>
                 <option value="battle_report">Battle Report (Mail — [WoW] Side Only)</option>
                 <option value="profile">Chief Profile (Single Player / Gift Showcase)</option>
@@ -385,6 +386,22 @@
                 <option value="LAN_OTHER">Lancer Other</option>
                 <option value="MM_OTHER">Marksman Other</option>
               </select>
+            </label>
+            <label>If SVS Poll — Assign Availability (optional)
+              <select class="select" id="impSvsOverride">
+                <option value="">Auto-detect from poll options / note</option>
+                <option value="AVAIL_12-13">✅ Available · 12–13 UTC</option>
+                <option value="AVAIL_13-14">✅ Available · 13–14 UTC</option>
+                <option value="AVAIL_14-15">✅ Available · 14–15 UTC</option>
+                <option value="AVAIL_15-16">✅ Available · 15–16 UTC</option>
+                <option value="AVAIL_16-17">✅ Available · 16–17 UTC</option>
+                <option value="AVAIL_ALL">✅ Available (general)</option>
+                <option value="UNSURE">🤔 Not Sure</option>
+                <option value="UNAVAIL">❌ Not Available</option>
+              </select>
+            </label>
+            <label>SVS Target Month
+              <input type="month" class="input" id="impSvsMonth" />
             </label>
             <label>Analysis Engine
               <select class="select" id="impEngine">
@@ -441,6 +458,7 @@
                   <th>Infantry</th>
                   <th>Lancer</th>
                   <th>Marksman</th>
+                  <th>SVS</th>
                   <th>Heroes (★ / MAX)</th>
                 </tr>
               </thead>
